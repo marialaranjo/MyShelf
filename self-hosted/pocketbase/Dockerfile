@@ -1,8 +1,8 @@
 # PocketBase — backend de "MyShelf"
 # Imagem mínima Alpine + binário oficial
-FROM alpine:3.20
+FROM alpine:3.25
 
-ARG PB_VERSION=0.22.21
+ARG PB_VERSION=0.22.57
 
 RUN apk add --no-cache \
     ca-certificates \

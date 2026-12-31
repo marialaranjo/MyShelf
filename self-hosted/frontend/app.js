@@ -214,7 +214,18 @@ const PB={
     if(!r.ok) throw new Error(`PB ${r.status}`);
     return r.json();
   },
-  async getAll(col){ const d=await PB.req('GET',`${col}/records?perPage=500&sort=-created`); return d.items||[]; },
+  // Lê TODAS as páginas: o PocketBase devolve no máximo 500 registos por pedido. Antes só
+  // se lia a primeira, e a partir do 501.º os registos mais antigos desapareciam sem aviso.
+  // O «,id» no sort mantém a ordem estável entre páginas (vários registos no mesmo milissegundo).
+  async getAll(col){
+    const items=[];
+    for(let page=1; page<=200; page++){
+      const d=await PB.req('GET',`${col}/records?perPage=500&page=${page}&sort=-created,id`);
+      items.push(...(d.items||[]));
+      if(page>=(d.totalPages||1)) break;
+    }
+    return items;
+  },
   async create(col,data){ return PB.req('POST',`${col}/records`,data); },
   async update(col,id,data){ return PB.req('PATCH',`${col}/records/${id}`,data); },
   async remove(col,id){

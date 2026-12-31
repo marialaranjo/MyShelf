@@ -7,6 +7,16 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/).
 
 ## [Não lançado]
 
+### Correção: a app lê todos os registos, não só os primeiros 500
+- O PocketBase devolve no máximo 500 registos por pedido, e a app só lia a primeira página. A partir do 501.º livro, desejo ou empréstimo, os mais antigos deixavam de aparecer, sem aviso (continuavam guardados no servidor).
+- Agora a app pede página a página até ao fim, com uma ordem estável. Se uma página falhar, usa a cópia guardada em vez de mostrar uma lista incompleta.
+
+### Segurança: servidores atualizados e cabeçalhos em todos os ficheiros
+- **PocketBase 0.22.21 → 0.22.57**, na mesma linha: traz várias correções de segurança, incluindo uma falha na associação de contas (CVE-2026-44166). Não há migrações novas.
+- **Nginx 1.27 → 1.30** e **Alpine 3.20 → 3.25**: as versões anteriores já não recebiam correções.
+- **Corrigido:** o `app.js`, as imagens e as letras saíam sem parte dos cabeçalhos de segurança (HSTS, CSP, X-Frame-Options). Estão agora num só ficheiro, `nginx/cabecalhos.conf`, e o `validate.js` avisa se um bloco novo os perder.
+- Antes de atualizar uma instalação, faz uma cópia de segurança: `/_/` → Settings → Backups.
+
 ### Guardar sem rede em toda a app + cópia no browser separada por conta
 - Sem ligação, tudo o que mudas (livros, coleções, Wishlist, empréstimos) fica numa fila e é enviado quando a rede voltar. Antes, só os livros eram guardados assim.
 - A cópia guardada no browser passa a ser separada por conta (`biblio_off_<id>_…`), para duas pessoas no mesmo computador não verem a estante uma da outra. Ao sair, a cópia é apagada; se houver alterações por enviar, a app pergunta primeiro.

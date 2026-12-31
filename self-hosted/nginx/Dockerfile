@@ -1,6 +1,7 @@
 # Nginx — serve o frontend de "MyShelf"
 # Frontend baked-in: rebuild necessário após editar index.html / app.js
-FROM nginx:1.27-alpine
+# 1.30 é o ramo estável do Nginx com correções de segurança (o 1.27 acabou em junho de 2025).
+FROM nginx:1.30-alpine
 
 # Remover configuração default
 RUN rm /etc/nginx/conf.d/default.conf /etc/nginx/nginx.conf
@@ -8,6 +9,8 @@ RUN rm /etc/nginx/conf.d/default.conf /etc/nginx/nginx.conf
 # Template da configuração. A chave da Google Books NÃO é cozida na imagem —
 # é injetada em runtime pelo entrypoint, a partir de ${GOOGLE_BOOKS_KEY}.
 COPY nginx/nginx.conf.template /etc/nginx/nginx.conf.template
+# Cabeçalhos de segurança, incluídos pelo nginx.conf em cada location que os precisa de repetir
+COPY nginx/cabecalhos.conf /etc/nginx/cabecalhos.conf
 
 # Entrypoint: faz envsubst da chave e arranca o Nginx
 COPY nginx/docker-entrypoint.sh /docker-entrypoint.sh

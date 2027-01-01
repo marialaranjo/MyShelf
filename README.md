@@ -44,7 +44,8 @@ Podes usar só uma das duas, ou as duas — não são a mesma instalação, mas 
 | **Backup JSON** | Exportar/importar dados entre dispositivos |
 | **Idiomas** | Português 🇵🇹 e Inglês 🇬🇧 |
 | **Temas** | Claro ☀️, Escuro 🌙, Automático *(standalone)* |
-| **Estante** | Lombadas em prateleiras, com a altura dada pelas páginas; ordenar por cor, altura ou autor; vista em quadro de cortiça *(self-hosted)* |
+| **Estante** | Lombadas em prateleiras, com a altura dada pelas páginas; ordenar por título, autor, páginas, data, estado ou cor; vistas em Lista e em quadro de cortiça *(self-hosted)* |
+| **Importar** | CSV do Goodreads e do Calibre, com revisão antes de gravar *(self-hosted)* |
 | **Resumo** | Calendário de capas (o livro que mais leste em cada dia), sequência de dias e desafio anual *(self-hosted)* |
 | **Ambientes** | Outono acolhedor, Biblioteca noturna (escuro), Gabinete e Sótão de chuva *(self-hosted)* |
 | **Convites e administração** | Entrada só por convite e uma área de Administração para gerir pessoas e verificar os serviços *(self-hosted)* |
@@ -71,10 +72,12 @@ myshelf/
     ├── docker-compose.yml
     ├── docker-compose.local.yml    teste local (ver docs/testar-localmente.md)
     ├── env.example
-    ├── frontend/                   index.html + app.js
+    ├── frontend/                   index.html, app.js, views/ (ecrãs), lib/ (funções comuns)
     ├── nginx/                      reverse proxy, headers de segurança, proxies de API
     ├── pocketbase/                 Dockerfile + migrations + pb_hooks (convites)
-    └── scripts/                    validate.js, backfill-pages.mjs
+    ├── scripts/                    validate.js, versoes.mjs, changelog.js, backfill-pages.mjs
+    ├── changelog.d/                uma entrada do CHANGELOG por PR
+    └── tests/                      testes automáticos no browser (Playwright)
 ```
 
 Ver [`docs/architecture.md`](docs/architecture.md) para as decisões técnicas e [`docs/api-isbn.md`](docs/api-isbn.md) para as APIs de ISBN usadas por ambas as versões.

@@ -1,5 +1,19 @@
 # Nginx — serve o frontend de "MyShelf"
-# Frontend baked-in: rebuild necessário após editar index.html / app.js
+# Frontend baked-in: rebuild necessário após editar index.html / app.js / lib/
+
+# Passo 1: versão em cada ficheiro JavaScript (impressão digital do conteúdo).
+# Cada deploy com um .js novo muda o endereço desse ficheiro («/lib/html.js?v=…»),
+# e também o de quem o importa, por isso nenhum cache — browser, CDN (ex.: Cloudflare,
+# que pode reescrever o Cache-Control) ou service worker — pode juntar ficheiros de
+# versões diferentes. Põe também as versões na lista do service worker. A build
+# falha se faltar um ficheiro ou um módulo ficar sem versão (ver scripts/versoes.mjs).
+FROM node:22-alpine AS versoes
+WORKDIR /w
+COPY scripts/versoes.mjs scripts/versoes.mjs
+COPY frontend/ frontend/
+RUN node scripts/versoes.mjs frontend
+
+# Passo 2: o Nginx, com o frontend já versionado.
 # 1.30 é o ramo estável do Nginx com correções de segurança (o 1.27 acabou em junho de 2025).
 FROM nginx:1.30-alpine
 
@@ -16,16 +30,9 @@ COPY nginx/cabecalhos.conf /etc/nginx/cabecalhos.conf
 COPY nginx/docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 
-# Frontend estático
-COPY frontend/ /usr/share/nginx/html/
-
-# Versão no endereço do app.js (impressão digital do conteúdo). Cada deploy com
-# app.js novo muda o endereço («/app.js?v=…»), por isso nenhum cache — browser,
-# CDN (ex.: Cloudflare, que pode reescrever o Cache-Control) ou service worker —
-# pode continuar a servir um app.js antigo. A build falha se a troca não acontecer.
-RUN v=$(md5sum /usr/share/nginx/html/app.js | cut -c1-10) \
- && sed -i "s#src=\"/app.js\"#src=\"/app.js?v=${v}\"#" /usr/share/nginx/html/index.html \
- && grep -q "src=\"/app.js?v=${v}\"" /usr/share/nginx/html/index.html
+# Frontend estático, já com as versões (passo 1)
+COPY --from=versoes /w/frontend/ /usr/share/nginx/html/
+RUN grep -q 'src="/app.js?v=' /usr/share/nginx/html/index.html
 
 EXPOSE 80
 

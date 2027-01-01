@@ -1,0 +1,55 @@
+name: Testes
+
+# Testes de ponta a ponta (Playwright) em cada PR e em cada push para o main.
+# Computador e telemóvel Android (Chromium) e iPhone (WebKit, o motor do Safari).
+# Arrancam um PocketBase descartável com as migrações e os hooks do repositório;
+# nada sai para a internet além do download do PocketBase e dos browsers.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    # Um trabalho por aparelho, ao mesmo tempo e cada um com o seu PocketBase: todos
+    # seguidos já passavam dos 25 minutos.
+    name: e2e (${{ matrix.aparelho }})
+    strategy:
+      fail-fast: false
+      matrix:
+        aparelho: [chromium, chromium-telemovel, webkit-iphone]
+    # Fixo no 24.04: o Playwright 1.49 não sabe instalar as dependências do 26.04
+    # (o ubuntu-latest atual). Ao atualizar o Playwright, rever esta linha.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: self-hosted/tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: self-hosted/tests/package-lock.json
+      - run: npm ci
+      - name: Instalar Chromium e WebKit
+        run: npx playwright install --with-deps chromium webkit
+      - name: Correr os testes
+        run: npx playwright test --project=${{ matrix.aparelho }}
+      - name: Guardar o relatório (só se falhar)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorio-playwright-${{ matrix.aparelho }}
+          path: |
+            self-hosted/tests/playwright-report/
+            self-hosted/tests/test-results/
+          retention-days: 14

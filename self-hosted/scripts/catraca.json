@@ -1,0 +1,12 @@
+{
+  "_leia-me": "Catraca da dívida técnica. O validate.js falha se algum destes números subir. Quando um PR os faz descer, corre-se «node scripts/validate.js --baixar-catraca» e o ficheiro é atualizado sozinho. Subir um limite só com uma entrada em «excecoes», com o motivo, para ficar visível na revisão do PR.",
+  "atualizado": "2026-12-28",
+  "limites": {
+    "linhas do app.js": 2499,
+    "variáveis globais": 16,
+    "cores escritas à mão (index.html + JS)": 349,
+    "catch vazios": 32,
+    "inserções em HTML sem escHtml/escAttr": 440
+  },
+  "excecoes": []
+}

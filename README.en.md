@@ -44,7 +44,8 @@ You can use just one, or both — they're not the same installation, but they sh
 | **JSON backup** | Export/import data between devices |
 | **Languages** | Portuguese 🇵🇹 and English 🇬🇧 |
 | **Themes** | Light ☀️, Dark 🌙, Automatic *(standalone)* |
-| **Bookcase** | Spines on shelves, height set by page count; sort by colour, height or author; cork-board view *(self-hosted)* |
+| **Bookcase** | Spines on shelves, height set by page count; sort by title, author, pages, date, status or colour; List and cork-board views *(self-hosted)* |
+| **Import** | Goodreads and Calibre CSV, reviewed before saving *(self-hosted)* |
 | **Summary** | Cover calendar (the book you read most each day), reading streak and yearly challenge *(self-hosted)* |
 | **Moods** | Cosy autumn, Night library (dark), Study and Rainy attic *(self-hosted)* |
 | **Invites and admin** | Invite-only sign-in and an Admin area to manage people and check services *(self-hosted)* |
@@ -71,10 +72,12 @@ myshelf/
     ├── docker-compose.yml
     ├── docker-compose.local.yml    local test (see docs/testar-localmente.md)
     ├── env.example
-    ├── frontend/                   index.html + app.js
+    ├── frontend/                   index.html, app.js, views/ (screens), lib/ (shared functions)
     ├── nginx/                      reverse proxy, security headers, API proxies
     ├── pocketbase/                 Dockerfile + migrations + pb_hooks (invites)
-    └── scripts/                    validate.js, backfill-pages.mjs
+    ├── scripts/                    validate.js, versoes.mjs, changelog.js, backfill-pages.mjs
+    ├── changelog.d/                one CHANGELOG entry per PR
+    └── tests/                      automated browser tests (Playwright)
 ```
 
 See [`docs/architecture.en.md`](docs/architecture.en.md) for technical decisions and [`docs/api-isbn.en.md`](docs/api-isbn.en.md) for the ISBN APIs used by both versions.

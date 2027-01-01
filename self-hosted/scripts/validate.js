@@ -28,6 +28,14 @@
  * 13. Leitor de códigos alojado: o ficheiro de ZXING_SRC existe, tem licença e não usa eval.
  * 14. Comparar títulos e separar título/autor (lib/texto.js).
  * 15. No Nginx, cada bloco com um add_header próprio inclui os cabeçalhos de segurança.
+ * 16. Estante e prateleira: juntar, separar, mostrar, pesquisar e filtrar (lib/local.js).
+ * 17. Etiquetas: limpar, juntar as iguais, pesquisar e contar (lib/etiquetas.js).
+ * 18. Estados de leitura: nomes, valores gravados, Goodreads e avanço ao importar (lib/estados.js).
+ * 19. Anular uma importação: o que sai, o que volta e o que fica (lib/importacoes.js).
+ * 20. Cópia de segurança: há quanto tempo foi e quando avisar (lib/copias.js).
+ * 22. Wishlist: filtrar por prioridade e autor (lib/desejos.js).
+ * 23. Fila sem rede: agrupar por livro, descartar e trocar ids provisórios (lib/fila.js).
+ * 24. Sessões de leitura: juntar registos e histórico antigo, dia local e página escrita (lib/sessoes.js).
  */
 const fs = require('fs');
 const path = require('path');
@@ -347,6 +355,226 @@ console.log('14. Comparar títulos e separar título e autor');
   }
 }
 
+// 16) Estante e prateleira (lib/local.js)
+console.log('16. Estante e prateleira');
+{
+  let l;
+  try { l = doModulo('frontend/lib/local.js', 'juntarLocal, separarLocal, textoLocal, localCorresponde, noLocal, locaisDosLivros, SEM_LOCAL'); } catch (e) { erro(`frontend/lib/local.js: ${e.message}`); }
+  if (l) {
+    const livros = [{ library: 'a', location: '10 · 2' }, { library: 'a', location: '2 · 1' }, { library: 'a', location: '2 · 3' }, { library: 'b', location: '2' }, { library: 'a', location: 'Escritório' }, { library: 'a', location: 'escritorio · de cima' }, { library: 'a' }];
+    const locais = l.locaisDosLivros(livros), casaDois = locais.find((x) => x.colecao === 'a' && x.nome === 'Estante 2');
+    const t = [
+      [l.juntarLocal(' Sala ', '2'), 'Sala · 2'], [l.juntarLocal('Sala', ''), 'Sala'], [l.juntarLocal('', '2'), '· 2'], [l.juntarLocal('', ''), ''],
+      [l.juntarLocal('A·B', '1'), 'A-B · 1'],
+      [JSON.stringify(l.separarLocal('· 2')), '{"estante":"","prateleira":"2"}'], [JSON.stringify(l.separarLocal('Corredor')), '{"estante":"Corredor","prateleira":""}'],
+      [l.textoLocal('1 · 2'), 'Estante 1 · Prateleira 2'], [l.textoLocal('Sala · de cima'), 'Sala · de cima'], [l.textoLocal('· 2'), 'Prateleira 2'], [l.textoLocal(undefined), ''],
+      [l.localCorresponde('1 · 2', 'estante 1 prateleira 2'), true], [l.localCorresponde('Escritório · 2', 'escritorio'), true],
+      [l.localCorresponde('Sala · 2', 'ala'), false], [l.localCorresponde('', ''), false],
+      [locais.map((x) => `${x.colecao}:${x.nome}(${x.n})`).join(' '), 'a:Escritório(2) a:Estante 2(2) b:Estante 2(1) a:Estante 10(1)'],
+      [livros.filter((b) => l.noLocal(b, casaDois.valor)).length, 2], [livros.filter((b) => l.noLocal(b, casaDois.prateleiras[1].valor)).length, 1],
+      [livros.filter((b) => l.noLocal(b, l.SEM_LOCAL)).length, 1], [livros.filter((b) => l.noLocal(b, '')).length, 7],
+    ];
+    const mal = t.filter(([a, e]) => a !== e);
+    if (mal.length) erro(`casos errados: ${JSON.stringify(mal)}`); else ok(`${t.length} casos certos`);
+  }
+}
+
+// 17) Etiquetas (lib/etiquetas.js)
+console.log('17. Etiquetas');
+{
+  let l;
+  try { l = doModulo('frontend/lib/etiquetas.js', 'limparEtiquetas, separarEtiquetas, temEtiqueta, etiquetaCorresponde, etiquetasDosLivros'); } catch (e) { erro(`frontend/lib/etiquetas.js: ${e.message}`); }
+  if (l) {
+    const livros = [{ tags: ['clínica', 'infantil'] }, { tags: ['Clinica'] }, { tags: null }, {}, { tags: 'texto solto' }];
+    const j = (x) => JSON.stringify(x);
+    const t = [
+      [j(l.separarEtiquetas(' clínica ,, Infantil; #para  emprestar,CLINICA')), '["clínica","Infantil","para emprestar"]'],
+      [j(l.separarEtiquetas('clinica, nova', ['Clínica'])), '["Clínica","nova"]'], [j(l.separarEtiquetas('')), '[]'], [j(l.separarEtiquetas(undefined)), '[]'],
+      [j(l.separarEtiquetas('C, C++')), '["C","C++"]'], [l.separarEtiquetas('x'.repeat(90))[0].length, 40],
+      [j(l.limparEtiquetas(null)), '[]'], [j(l.limparEtiquetas([null, 5, ' ', '?'])), '["5"]'],
+      [livros.filter((b) => l.temEtiqueta(b, 'clinica')).length, 2],
+      [l.etiquetaCorresponde(['para emprestar'], 'Empr'), true], [l.etiquetaCorresponde(['clínica'], 'clinica'), true],
+      [l.etiquetaCorresponde(['clínica'], 'nica'), false], [l.etiquetaCorresponde(['clínica'], ''), false],
+      [l.etiquetasDosLivros(livros).map((x) => `${x.nome}(${x.n})`).join(' '), 'clínica(2) infantil(1)'],
+    ];
+    const mal = t.filter(([a, e]) => a !== e);
+    if (mal.length) erro(`casos errados: ${JSON.stringify(mal)}`); else ok(`${t.length} casos certos`);
+  }
+}
+
+// 18) Estados de leitura (lib/estados.js)
+console.log('18. Estados de leitura');
+{
+  let l;
+  try { l = doModulo('frontend/lib/estados.js', 'ESTADOS, estadoDoStatus, estadoDaChave, statusDoGoodreads, estadoAvanca'); } catch (e) { erro(`frontend/lib/estados.js: ${e.message}`); }
+  if (l) {
+    const t = [
+      [l.ESTADOS.map((e) => l.estadoDoStatus(e.status).chave).join(' '), 'a-ler lido para-ler desisti'],
+      [l.estadoDoStatus(undefined).nome, 'Para ler'], [l.estadoDoStatus('outro').nome, 'Para ler'], [l.estadoDaChave('desisti').status, 'desisti'], [l.estadoDaChave('para-ler').status, 'nao-lido'],
+      [['read', 'currently-reading', 'to-read', 'did-not-finish', 'Did Not Finish', 'dnf', 'abandoned', 'referencia', ''].map(l.statusDoGoodreads).join(' '), 'lido a-ler quero desisti desisti desisti desisti nao-lido nao-lido'],
+      [l.estadoAvanca('nao-lido', 'a-ler'), true], [l.estadoAvanca('', 'desisti'), true], [l.estadoAvanca('a-ler', 'desisti'), true], [l.estadoAvanca('a-ler', 'quero'), false],
+      [l.estadoAvanca('desisti', 'a-ler'), false], [l.estadoAvanca('desisti', 'lido'), false], [l.estadoAvanca('lido', 'desisti'), false],
+    ];
+    const mal = t.filter(([a, e]) => a !== e);
+    if (mal.length) erro(`casos errados: ${JSON.stringify(mal)}`); else ok(`${t.length} casos certos`);
+    const faltam = l.ESTADOS.flatMap((e) => ['pip', 'mb', 'bl', 'bar'].map((p) => `.${p}-${e.cor}{`)).filter((c) => !html.includes(c));
+    if (faltam.length) erro(`estados sem cor no index.html: ${faltam.join(' ')}`); else ok('cada estado tem as suas cores');
+  }
+}
+
+// 19) Anular uma importação (lib/importacoes.js)
+console.log('19. Anular uma importação');
+{
+  let l;
+  try { l = doModulo('frontend/lib/importacoes.js', 'marca, anotarNovo, anotarMudanca, trocarIds, planoAnular'); } catch (e) { erro(`frontend/lib/importacoes.js: ${e.message}`); }
+  if (l) {
+    const novo = { id: 'n', title: 'Novo', rating: 4 }, velho = { id: 'v', title: 'Velho', status: 'lido', rating: 5, quantity: 2 };
+    const imp = { novos: [], mudados: [] };
+    l.anotarNovo(imp, 'books', novo);
+    l.anotarNovo(imp, 'wishlist', { id: 'tmp_1', title: 'Desejo' });
+    l.anotarMudanca(imp, { status: 'nao-lido', rating: undefined }, { ...velho, quantity: 1 });
+    l.anotarMudanca(imp, { quantity: 1 }, velho);
+    l.trocarIds(imp, { tmp_1: 'w' });
+    const r = (books, wishlist = [], loans = []) => { const p = l.planoAnular(imp, { books, wishlist, loans }); return JSON.stringify([p.sair.map((x) => x.id), p.mexidos.map((x) => x.id), p.repor.map((x) => [x.dados, x.ficam])]); };
+    const t = [
+      [r([novo, velho], [{ id: 'w', title: 'Desejo' }]), '[["n","w"],[],[[{"status":"nao-lido","rating":null,"quantity":1},[]]]]'],
+      [r([]), '[[],[],[]]'],                                                   // já foi tudo apagado
+      [r([{ ...novo, notes: '', tags: null, lent: false, pagesRead: 0, updated: 'x', color: 'navy' }]), '[["n"],[],[]]'],   // vazios do servidor não são mudanças
+      [r([{ ...novo, notes: 'x' }]), '[[],["n"],[]]'], [r([novo], [], [{ book: 'n' }]), '[[],["n"],[]]'],
+      [r([{ ...velho, rating: 2 }]), '[[],[],[[{"status":"nao-lido","quantity":1},["rating"]]]]'],
+      [r([{ ...velho, status: 'nao-lido', rating: 0, quantity: 1 }]), '[[],[],[]]'],   // já está como era
+      [l.marca('books', { title: 'a', author: 'b' }) !== l.marca('books', { title: 'ab' }), true],
+    ];
+    const mal = t.filter(([a, e]) => a !== e);
+    if (mal.length) erro(`casos errados: ${JSON.stringify(mal)}`); else ok(`${t.length} casos certos`);
+  }
+}
+
+// 20) Data da última cópia de segurança (lib/copias.js)
+console.log('20. Cópia de segurança');
+{
+  let l;
+  try { l = doModulo('frontend/lib/copias.js', 'descreverCopia'); } catch (e) { erro(`frontend/lib/copias.js: ${e.message}`); }
+  if (l) {
+    const agora = new Date(2026, 11, 29, 9, 0);
+    const r = (...d) => { const c = l.descreverCopia(new Date(...d).toISOString(), agora); return `${c.recente} ${c.texto}`; };
+    const t = [
+      [JSON.stringify(l.descreverCopia(null, agora)), '{"recente":false,"texto":"Ainda não há nenhuma cópia"}'],
+      [r(2026, 11, 29, 3, 5), 'true Hoje, 29/12/2026, às 03:05'],
+      [r(2026, 11, 28, 23, 59), 'true Ontem, 28/12/2026, às 23:59'],   // conta o dia, não as 24 horas
+      [r(2026, 11, 22, 3, 0), 'true Há 7 dias, 22/12/2026, às 03:00'],  // uma cópia por semana não dá aviso
+      [r(2026, 11, 21, 23, 0), 'false Há 8 dias, 21/12/2026, às 23:00'],
+      [r(2026, 11, 29, 9, 2), 'true Hoje, 29/12/2026, às 09:02'],       // relógio do servidor adiantado
+    ];
+    const mal = t.filter(([a, e]) => a !== e);
+    if (mal.length) erro(`casos errados: ${JSON.stringify(mal)}`); else ok(`${t.length} casos certos`);
+  }
+}
+
+// 21) Empréstimos por pessoa (lib/emprestimos.js)
+console.log('21. Empréstimos por pessoa');
+{
+  let l;
+  try { l = doModulo('frontend/lib/emprestimos.js', 'chavePessoa, historicoPorPessoa, nomeConhecido'); } catch (e) { erro(`frontend/lib/emprestimos.js: ${e.message}`); }
+  if (l) {
+    const livros = [{ id: 'a', title: 'A' }, { id: 'b', title: 'B', lent: true, lentTo: 'Rui', lentDate: '2026-12-20' }, { id: 'c', title: 'C', lent: true, lentTo: 'Inês', lentDate: '2026-10-30' }];
+    const reg = [
+      { book: 'a', who: 'ines ', lentDate: '2026-01-01', dueDate: '2026-02-01', returned: true, returnedDate: '2026-02-04' },
+      { book: 'a', who: 'Inês', lentDate: '2026-03-01', dueDate: '2026-04-01', returned: true, returnedDate: '2026-04-01' },
+      { book: 'c', who: 'Inês', lentDate: '2026-10-30', dueDate: '2026-12-28', returned: false },
+      { book: 'apagado', who: 'Ana', lentDate: '2026-05-01', returned: true }, { book: 'a', who: '', returned: true },
+    ];
+    const r = (e, b, hoje) => l.historicoPorPessoa(e, b, hoje).map((p) => `${p.nome}:${p.itens.map((i) => `${i.livro ? i.livro.id : '?'}/${i.estado}/${i.dias}`).join(',')}:${p.fora}${p.atrasados}${p.tarde}`).join(' ');
+    const t = [
+      [r(reg, livros, '2026-12-29'), 'Inês:c/atraso/1,a/devolvido/0,a/devolvido/3:111 Rui:b/fora/0:100 Ana:?/devolvido/0:000'],
+      [r(reg, livros, '2026-12-28').startsWith('Inês:c/fora/0'), true],   // no próprio dia ainda não é atraso
+      [r([], livros, '2027-01-20'), 'Inês:c/atraso/52:110 Rui:b/atraso/1:110'],   // só no livro, sem registo: 30 dias
+      [r([], [], '2026-12-29'), ''],
+      [l.nomeConhecido(' INES', l.historicoPorPessoa(reg, livros, '2026-12-29')), 'Inês'], [l.nomeConhecido(' Ana M. ', l.historicoPorPessoa(reg, livros, '2026-12-29')), 'Ana M.'],
+    ];
+    const mal = t.filter(([a, e]) => a !== e);
+    if (mal.length) erro(`casos errados: ${JSON.stringify(mal)}`); else ok(`${t.length} casos certos`);
+  }
+}
+
+// 22) Filtros da Wishlist (lib/desejos.js)
+console.log('22. Filtros da Wishlist');
+{
+  let l;
+  try { l = doModulo('frontend/lib/desejos.js', 'chavePrioridade, autoresDoDesejo, filtrarDesejos, autoresDosDesejos'); } catch (e) { erro(`frontend/lib/desejos.js: ${e.message}`); }
+  if (l) {
+    const w = [{ id: 'a', author: 'José Saramago', priority: 'média' }, { id: 'b', author: 'jose  saramago', priority: 'alta' }, { id: 'c', author: 'Neil Gaiman, Terry Pratchett' }, { id: 'd', author: null, priority: 'media' }, { id: 'e', author: 'Лев Толстой' }];
+    const f = (x) => l.filtrarDesejos(w, x).map((d) => d.id).join('');
+    const t = [
+      [f(), 'abcde'], [f({ prioridade: 'media' }), 'ad'], [f({ prioridade: '-' }), 'ce'], [f({ autor: 'jose saramago' }), 'ab'],
+      [f({ autor: 'jose saramago', prioridade: 'alta' }), 'b'], [f({ autor: 'terry pratchett' }), 'c'], [f({ autor: '-' }), 'd'],
+      [l.chavePrioridade('qualquer'), '-'], [l.autoresDoDesejo({ author: ' , ;' })[0].chave, '-'], [l.autoresDoDesejo({ author: 'Лев Толстой' })[0].chave !== '-', true],
+      [l.autoresDosDesejos(w).map((a) => `${a.nome}(${a.n})`).slice(0, 3).join(' '), 'José Saramago(2) Neil Gaiman(1) Terry Pratchett(1)'],
+      [l.autoresDosDesejos(w).pop().nome, 'Sem autor'],
+    ];
+    const mal = t.filter(([a, e]) => a !== e);
+    if (mal.length) erro(`casos errados: ${JSON.stringify(mal)}`); else ok(`${t.length} casos certos`);
+  }
+}
+
+// 23) Fila do que se fez sem rede (lib/fila.js)
+console.log('23. Fila sem rede');
+{
+  let l;
+  try { l = doModulo('frontend/lib/fila.js', 'agruparFila, tirarDaFila, trocarNaFila'); } catch (e) { erro(`frontend/lib/fila.js: ${e.message}`); }
+  if (l) {
+    const dados = { books: [{ id: 'a', title: 'Os Maias' }], loans: [{ id: 'l', book: 'a' }] };
+    const reg = (c, id) => (dados[c] || []).find((x) => x.id === id);
+    const fila = [
+      { n: 1, coll: 'libraries', type: 'add', tempId: 'tmp_c', data: { name: 'Praia' } },
+      { n: 2, coll: 'books', type: 'add', tempId: 'tmp_b', data: { title: 'Novo', library: 'tmp_c' } },
+      { n: 3, coll: 'books', type: 'update', targetId: 'a', data: { lent: true, lentTo: 'Ana' } },
+      { n: 4, coll: 'loans', type: 'add', tempId: 'tmp_l', data: { book: 'a', who: 'Ana' } },
+      { n: 5, coll: 'books', type: 'update', targetId: 'a', data: { notes: 'x', rating: 4 } },
+      { n: 6, coll: 'loans', type: 'add', tempId: 'tmp_m', data: { book: 'tmp_b', who: 'Rui' } },
+      { n: 7, coll: 'wishlist', type: 'delete', targetId: 'w' },
+    ];
+    const r = (f) => l.agruparFila(f, reg).map((g) => `${g.titulo}[${g.feito.join('; ')}]${g.ops.length}`).join(' ');
+    const sem = (ch) => l.tirarDaFila(fila, ch, reg);
+    const t = [
+      [r(fila), 'Praia[Coleção nova]1 Novo[Livro novo; Emprestado a Rui]2 Os Maias[Emprestado a Ana; Mudou: Notas, Avaliação]3 Desejo[Apagado]1'],
+      [r([{ coll: 'loans', type: 'update', targetId: 'l', data: { returned: true } }, { coll: 'books', type: 'update', targetId: 'a', data: { lent: false } }]), 'Os Maias[Devolvido]2'],
+      [sem('books:a').map((o) => o.n).join(), '1,2,6,7'], [sem('books:tmp_b').map((o) => o.n).join(), '1,3,4,5,7'],
+      [sem('libraries:tmp_c')[0].data.library, ''], [fila[1].data.library, 'tmp_c'],   // não muda a fila que recebeu
+      [l.trocarNaFila(fila, (v) => (v === 'tmp_b' ? 'b9' : v))[5].data.book, 'b9'],
+      [r([{ coll: 'reading_sessions', type: 'add', tempId: 'tmp_s', data: { book: 'a' } }, { coll: 'books', type: 'update', targetId: 'a', data: { pagesRead: 9 } }]), 'Os Maias[Sessão de leitura; Mudou: Páginas lidas]2'],
+    ];
+    const mal = t.filter(([a, e]) => a !== e);
+    if (mal.length) erro(`casos errados: ${JSON.stringify(mal)}`); else ok(`${t.length} casos certos`);
+  }
+}
+
+// 24) Sessões de leitura (lib/sessoes.js)
+console.log('24. Sessões de leitura');
+{
+  let l;
+  try { l = doModulo('frontend/lib/sessoes.js', 'juntarSessoes, diaLocal, lerPagina'); } catch (e) { erro(`frontend/lib/sessoes.js: ${e.message}`); }
+  if (l) {
+    const d = (n) => `2026-12-0${n}T21:00:00.000Z`;
+    const livros = [
+      { id: 'a', readingSessions: [{ date: d(1), duration: 5 }, { date: d(2) }] },          // o dia 1 já é um registo
+      { id: 'b', readingSessions: JSON.stringify(JSON.stringify([{ date: d(3) }, null, { date: 'x' }, {}])) },
+      { id: 'c', readingSessions: 'estragado' }, { id: 'd', readingSessions: null }, { id: 'e' },
+    ];
+    const regs = [{ id: 's1', book: 'a', date: d(1), duration: 9 }, { id: 's2', book: 'apagado', date: d(1) }, { id: 's3', book: 'e', date: d(4) }];
+    const r = (b, s) => l.juntarSessoes(b, s).map((x) => `${x.livro.id}${x.date[9]}${x.duration || ''}`).join(' ');
+    const p = (v, t) => { const x = l.lerPagina(v, t); return x.erro ? 'erro' : x.pagina; };
+    const t = [
+      [r(livros, regs), 'a19 e4 a2 b3'], [r(livros, []), 'a15 a2 b3'], [r([], regs), ''],
+      [l.diaLocal(new Date(2026, 0, 5, 23, 59)), '2026-0-5'], [l.diaLocal('x'), ''],
+      [p('', 300), 0], [p(null, 0), 0], [p(' 120 ', 300), 120], [p('300', 300), 300], [p('999', 0), 999],
+      [p('301', 300), 'erro'], [p('0', 300), 'erro'], [p('-3', 300), 'erro'], [p('12.5', 300), 'erro'], [p('doze', 0), 'erro'],
+    ];
+    const mal = t.filter(([a, e]) => a !== e);
+    if (mal.length) erro(`casos errados: ${JSON.stringify(mal)}`); else ok(`${t.length} casos certos`);
+  }
+}
+
 // 15) No Nginx, um add_header dentro de um bloco anula todos os que vêm de fora:
 // cada bloco que tenha um tem de incluir também o cabecalhos.conf.
 console.log('15. Cabeçalhos de segurança do Nginx');
@@ -369,6 +597,7 @@ console.log('15. Cabeçalhos de segurança do Nginx');
   else if (!nServer) erro('o bloco server do nginx.conf.template não inclui o cabecalhos.conf');
   else if (!/COPY nginx\/cabecalhos\.conf /.test(ler('nginx/Dockerfile'))) erro('o nginx/Dockerfile não copia o cabecalhos.conf');
   else if (!['Content-Security-Policy', 'Strict-Transport-Security', 'X-Content-Type-Options', 'X-Frame-Options'].every((h) => ler('nginx/cabecalhos.conf').includes(`add_header ${h} `))) erro('falta um cabeçalho essencial no cabecalhos.conf');
+  else if (!/map \$uri \$csp_ligar \{[^}]*\/sw\.js\s+https:;/.test(conf)) erro('o sw.js deixou de poder pedir as capas (map $csp_ligar no nginx.conf.template): nenhuma capa apareceria');
   else ok('todos os blocos com add_header incluem os cabeçalhos de segurança');
 }
 

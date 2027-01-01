@@ -1,15 +1,22 @@
 // Wishlist: o ecrã (desejado → comprado → já na estante), a seleção de vários,
 // editar, adicionar, colar uma lista e as capas em segundo plano.
 // Módulo ES (PR 11 do plano, ecrã a ecrã). As ferramentas («Separar título e autor»,
-// «Procurar duplicados») estão em wishlist-ferramentas.js.
+// «Procurar duplicados») estão em wishlist-ferramentas.js; a vista Lista e os filtros, em
+// wishlist-lista.js.
 // Usa do app.js, quando corre (nunca ao carregar): STATE, DB, $, openSheet, closeModal,
 // askConfirm, showToast, afterSave, colorFor, lookupISBN, searchByText, AUTH, showPage,
 // currentView e unsavedChanges.
 import { escHtml, escAttr, safeUrl, raw, html } from '../lib/html.js';
 import { normTitle, sameTitle } from '../lib/texto.js';
+import { iniciarImportacao } from './anular-importacao.js';
 import { registar } from '../lib/acoes.js';
+import { filtrarDesejos, autoresDosDesejos } from '../lib/desejos.js';
+import { controlosWishHtml, listaWishHtml } from './wishlist-lista.js';
+import { guardarLocal, lerLocal, registarFalha, temResposta, FontesError } from '../lib/avisos.js';
 
 let wishTab      = 'desejado';
+let wishView     = lerLocal('wishView','quadro');   // 'quadro' | 'lista'
+let wishFiltros  = { prioridade:'', autor:'' };      // valem nos três separadores
 let wishBulk=false, wishSel=new Set(), wishLastIdx=-1, wishBusy=false;   // seleção de vários desejos
 
 function renderWishlist(){
@@ -19,9 +26,12 @@ function renderWishlist(){
   const subnav=`<div class="wish-subnav"><div class="seg" role="tablist">${
     tabs.map(t=>`<button role="tab" aria-selected="${wishTab===t.id}" data-action="setWishTab" data-id="${t.id}">${t.label}<span class="num">${counts[t.id]}</span></button>`).join('')
   }</div></div>`;
-  const filtered=STATE.wish.filter(w=>(w.status||'desejado')===wishTab);
+  // Se o autor escolhido já não existe em nenhum desejo (apagado ou corrigido), o filtro sai.
+  if(wishFiltros.autor&&!autoresDosDesejos(STATE.wish).some(a=>a.chave===wishFiltros.autor)) wishFiltros.autor='';
+  const noSeparador=STATE.wish.filter(w=>(w.status||'desejado')===wishTab), filtered=wishTabItems();
   const stateMeta={ desejado:{next:'comprado',nextLabel:'Marcar como comprado'}, comprado:{next:'adicionado',nextLabel:'Arrumar na estante'}, adicionado:{next:null,nextLabel:null} };
-  const cards=filtered.map((w,idx)=>{
+  const emLista=wishView==='lista'&&filtered.length>0;
+  const cards=emLista?'':filtered.map((w,idx)=>{
     const color=colorFor(w);
     const capa=raw(wishCoverHtml(w,color));   // já escapado em wishCoverHtml
     if(wishBulk){
@@ -53,7 +63,8 @@ function renderWishlist(){
     </div>`;
   }).join('');
   const emptyTxt={ desejado:['Que livro andas a namorar?','Afixa-o aqui, para não te esqueceres dele.'], comprado:['Ainda nada a caminho.','Quando comprares um desejo, aparece aqui até chegar a casa.'], adicionado:['Ainda nenhum desejo chegou à estante.','Os livros que arrumares a partir da wishlist ficam registados aqui.'] }[wishTab];
-  const body=filtered.length?cards:`<div class="note wish-empty-note"><div class="note-title">${emptyTxt[0]}</div><p>${emptyTxt[1]}</p>${wishTab==='desejado'?'<button type="button" class="wish-advance" data-action="toggleWishForm">Adicionar desejo</button>':''}</div>`;
+  const vazioFiltro=!filtered.length&&noSeparador.length>0;
+  const body=filtered.length?cards:vazioFiltro?'<div class="note wish-empty-note"><div class="note-title">Nada com estes filtros.</div><p>Nenhum desejo deste separador corresponde ao que escolheste.</p><button type="button" class="wish-advance" data-action="clearWishFilters">Limpar filtros</button></div>':`<div class="note wish-empty-note"><div class="note-title">${emptyTxt[0]}</div><p>${emptyTxt[1]}</p>${wishTab==='desejado'?'<button type="button" class="wish-advance" data-action="toggleWishForm">Adicionar desejo</button>':''}</div>`;
   const subs={ desejado:'Os próximos candidatos a entrar na estante.', comprado:'Já comprados, à espera de chegar à biblioteca.', adicionado:'Já entraram para a estante.' };
   const prioOpts=[['','Sem prioridade'],['alta','Alta'],['media','Média'],['baixa','Baixa']].map(([v,l])=>`<option value="${v}">${l}</option>`).join('');
   const addForm=`<div class="wish-add-form hidden" id="wish-add-form">
@@ -73,7 +84,7 @@ function renderWishlist(){
   $('main').innerHTML=`<section class="board-view">
     <div class="board-head">
       <div class="wish-head-row"><div><div class="board-kicker">Para um dia destes</div><h1 class="board-title">Wishlist</h1></div>
-        <div class="wish-head-actions">${filtered.length?`<button type="button" class="bulk-toggle wish-bulk-toggle" data-action="toggleWishBulk" aria-pressed="${wishBulk}">${wishBulk?'Terminar seleção':'Selecionar vários'}</button>`:''}${filtered.length&&wishTab!=='adicionado'&&!wishBulk?'<button type="button" class="col-link" data-action="openWishSplit">Separar título e autor</button>':''}${STATE.wish.length>1&&!wishBulk?'<button type="button" class="col-link" data-action="openWishDups">Procurar duplicados</button>':''}<button type="button" class="col-link" data-action="toggleWishImport">Colar uma lista</button>
+        <div class="wish-head-actions">${filtered.length||wishBulk?`<button type="button" class="bulk-toggle wish-bulk-toggle" data-action="toggleWishBulk" aria-pressed="${wishBulk}">${wishBulk?'Terminar seleção':'Selecionar vários'}</button>`:''}${noSeparador.length&&wishTab!=='adicionado'&&!wishBulk?'<button type="button" class="col-link" data-action="openWishSplit">Separar título e autor</button>':''}${STATE.wish.length>1&&!wishBulk?'<button type="button" class="col-link" data-action="openWishDups">Procurar duplicados</button>':''}<button type="button" class="col-link" data-action="toggleWishImport">Colar uma lista</button>
         <button type="button" class="wish-add-toggle" data-action="toggleWishForm">+ Adicionar</button></div>
       </div>
       <p class="board-sub">${subs[wishTab]}</p>
@@ -85,10 +96,25 @@ function renderWishlist(){
       <div id="wish-import-status" class="isbn-status" role="status" aria-live="polite" style="margin-top:8px"></div>
       <button type="button" id="wish-import-btn" class="scan-connect" style="border-radius:var(--radius);margin-top:10px;width:100%;justify-content:center" data-action="runWishImport">Importar para a wishlist</button>
     </div>
-    ${subnav}<div class="board"><div class="pin-board">${body}</div></div>${wishBulk&&filtered.length?wishBulkBarHtml(filtered.length):''}</section>`;
+    ${subnav}${noSeparador.length?controlosWishHtml(noSeparador,{vista:wishView,...wishFiltros}):''}
+    ${emLista?listaWishHtml(filtered,{selecao:wishBulk?wishSel:null,capaHtml:wishCoverHtml}):`<div class="board"><div class="pin-board">${body}</div></div>`}${wishBulk&&filtered.length?wishBulkBarHtml(filtered.length):''}</section>`;
   fillWishCovers();
 }
 function setWishTab(tab){ wishTab=tab; wishSel=new Set(); wishLastIdx=-1; renderWishlist(); }
+function setWishView(v){
+  wishView=v==='lista'?'lista':'quadro'; guardarLocal('wishView',wishView); renderWishlist();
+  document.querySelector(`[data-action="setWishView"][data-arg="${wishView}"]`)?.focus();
+}
+// Mudar um filtro limpa a seleção: nunca se apaga nem se move um desejo que não está à vista.
+function setWishFilter(qual,valor){
+  wishFiltros[qual]=valor; wishSel=new Set(); wishLastIdx=-1; renderWishlist();
+  $(qual==='autor'?'wish-f-autor':'wish-f-prio')?.focus();
+}
+function clearWishFilters(){ wishFiltros.autor=''; setWishFilter('prioridade',''); }
+document.addEventListener('change',e=>{
+  const id=e.target&&e.target.id;
+  if(id==='wish-f-prio') setWishFilter('prioridade',e.target.value); else if(id==='wish-f-autor') setWishFilter('autor',e.target.value);
+});
 
 // ── Selecionar vários desejos ─────────────────────────────────────────────
 // Carregar numa nota marca/desmarca; com Shift marca o intervalo desde a última.
@@ -110,7 +136,8 @@ function wishBulkBarHtml(total){
     <button type="button" class="danger" data-action="wishBulkDelete" ${dis}>Apagar</button>
   </div>`;
 }
-function wishTabItems(){ return STATE.wish.filter(w=>(w.status||'desejado')===wishTab); }
+// Os desejos à vista: os do separador aberto que passam nos filtros.
+function wishTabItems(){ return filtrarDesejos(STATE.wish.filter(w=>(w.status||'desejado')===wishTab),wishFiltros); }
 function refreshWishBulk(){
   document.querySelectorAll('.wish-pick').forEach(el=>{
     const on=wishSel.has(el.dataset.wishId); el.classList.toggle('is-selected',on);
@@ -195,20 +222,22 @@ function wishCoverHtml(w,color){
   const ini=escHtml((w.title||'?').trim().charAt(0).toUpperCase());
   // Se a imagem falhar, o tratamento global de erros remove o <img> e fica a inicial.
   const img=w.cover?`<img src="${escAttr(safeUrl(w.cover))}" alt="" loading="lazy">`:'';
-  return `<div class="wish-cover c-${color||colorFor(w)}${w.cover?' has-photo':''}"><span aria-hidden="true">${ini}</span>${img}</div>`;
+  return `<span class="wish-cover c-${color||colorFor(w)}${w.cover?' has-photo':''}"><span aria-hidden="true">${ini}</span>${img}</span>`;
 }
-async function findCover({title,author,isbn}){
-  if(isbn){ try{ const d=await lookupISBN(isbn); if(d&&d.cover) return d.cover; }catch(_){} }
+// Nunca lança. Quem quiser saber se alguma fonte falhou passa uma lista em `falhas`.
+async function findCover({title,author,isbn},falhas=[]){
+  const falhou=(fonte,e)=>{ falhas.push(...(e instanceof FontesError?e.fontes:[fonte])); registarFalha('capa: '+fonte,e); };
+  if(isbn){ try{ const d=await lookupISBN(isbn); if(d&&d.cover) return d.cover; }catch(e){ falhou('a pesquisa por ISBN',e); } }
   if(!title) return '';
   const surname=normTitle((author||'').split(',')[0]).split(' ').pop()||'';
   // 1) Google Books (tem mais edições portuguesas) — só aceita se o título bater certo
   try{
     const q=`intitle:${title}${author?` inauthor:${author.split(',')[0]}`:''}`;
     const r=await fetch(`/api/google-books?q=${encodeURIComponent(q)}&maxResults=5`,{headers:AUTH.authHeader()});
-    if(r.ok){ const d=await r.json();
+    if(temResposta(r)){ const d=await r.json();
       const it=(d.items||[]).find(i=>i.volumeInfo&&i.volumeInfo.imageLinks&&sameTitle(i.volumeInfo.title,title));
       if(it) return it.volumeInfo.imageLinks.thumbnail.replace('http://','https://'); }
-  }catch(_){}
+  }catch(e){ falhou('Google Books',e); }
   // 2) Open Library — título igual; ou, com autor indicado, o 1.º resultado desse autor
   //    (ex.: «Klara e o Sol» → capa de «Klara and the Sun»). Nunca um livro qualquer.
   try{
@@ -216,7 +245,7 @@ async function findCover({title,author,isbn}){
     const hit=r.find(x=>x.cover&&sameTitle(x.title,title))
       ||(surname.length>2&&r[0]&&r[0].cover&&normTitle(r[0].author).includes(surname)?r[0]:null);
     if(hit) return hit.cover;
-  }catch(_){}
+  }catch(e){ falhou('Open Library',e); }
   return '';
 }
 // Desejos sem capa: procura em segundo plano (uma vez por sessão, um de cada vez).
@@ -224,7 +253,7 @@ async function findCover({title,author,isbn}){
 // sem confirmar o título — esses são verificados uma vez e corrigidos se não baterem.
 const wishCoverTried=new Set(); let wishCoverRunning=false;
 function wishCoverChecked(){ try{ return new Set(JSON.parse(localStorage.getItem('wishCoverOk')||'[]')); }catch{ return new Set(); } }
-function markWishCoverChecked(id){ try{ const s=wishCoverChecked(); s.add(id); localStorage.setItem('wishCoverOk',JSON.stringify([...s].slice(-500))); }catch{} }
+function markWishCoverChecked(id){ const s=wishCoverChecked(); s.add(id); guardarLocal('wishCoverOk',JSON.stringify([...s].slice(-500))); }
 async function fillWishCovers(){
   if(wishCoverRunning) return; wishCoverRunning=true;
   try{
@@ -237,13 +266,13 @@ async function fillWishCovers(){
       let cover=await findCover(w);
       if(!cover&&verificar){
         // Só apaga a capa antiga se a pesquisa respondeu (não foi falta de rede).
-        const r=await searchByText(w.title).catch(()=>[]);
+        const r=await searchByText(w.title).catch(e=>{ registarFalha('capa: confirmar',e); return []; });
         if(!r.length){ await new Promise(r=>setTimeout(r,250)); continue; }
       }
       if(verificar) markWishCoverChecked(w.id);
       if(cover!==(w.cover||'')){
         await DB.updateWish(w.id,{cover}); w.cover=cover;
-        const el=document.querySelector(`.note-wish[data-wish-id="${w.id}"] .wish-cover`);
+        const el=document.querySelector(`[data-wish-id="${w.id}"] .wish-cover`);
         if(el) el.outerHTML=wishCoverHtml(w);
       }
       await new Promise(r=>setTimeout(r,250));
@@ -253,9 +282,9 @@ async function fillWishCovers(){
 async function findWishCoverInForm(){
   const st=$('we-cover-status'), v=k=>($(k)?$(k).value:'').trim();
   if(st) st.textContent='A procurar…';
-  const cover=await findCover({title:v('we-title'),author:v('we-author'),isbn:v('we-isbn').replace(/[^0-9X]/gi,'')});
+  const falhas=[], cover=await findCover({title:v('we-title'),author:v('we-author'),isbn:v('we-isbn').replace(/[^0-9X]/gi,'')},falhas);
   if(cover){ $('we-cover').value=cover; if(st) st.textContent='Capa encontrada. Guarda para ficar.'; }
-  else if(st) st.textContent='Não encontrei capa. Podes colar o link de uma imagem.';
+  else if(st) st.textContent=(falhas.length?'Não encontrei capa: '+new FontesError(falhas).message:'Não encontrei capa.')+' Podes colar o link de uma imagem.';
 }
 
 
@@ -280,9 +309,11 @@ function openWishEdit(id){
         <p class="lx-hint" id="we-cover-status" role="status"></p></div>
       <div class="efield"><label for="we-url">Link da livraria</label><input id="we-url" type="url" value="${escAttr(w.url||'')}" placeholder="https://…"></div>
       <div class="efield"><label for="we-notes">Notas</label><textarea id="we-notes" rows="3">${escHtml(w.notes||'')}</textarea></div>
+      ${(w.status||'desejado')==='desejado'?compareLinksHtml(w):''}
       <div class="edit-actions">
-        <button type="submit" class="btn-edit">Guardar alterações</button>
+        <button type="submit" class="btn-edit">Guardar</button>
         <button type="button" class="btn-lend" data-action="closeModal">Cancelar</button>
+        <button type="button" class="btn-delete" data-action="deleteWish" data-id="${id}">Apagar</button>
       </div>
     </form>`,'we-title');
 }
@@ -293,7 +324,7 @@ async function saveWishEdit(e,id){
   await DB.updateWish(id,{ title, author:v('we-author'), isbn:v('we-isbn').replace(/[^0-9X]/gi,''),
     priority:v('we-prio'), url:v('we-url'), notes:v('we-notes'), cover:v('we-cover') });
   markWishCoverChecked(id);
-  unsavedChanges=true; afterSave(); closeModal(); renderWishlist(); showToast('Desejo atualizado');
+  unsavedChanges=true; afterSave(); renderWishlist(); closeModal(); showToast('Desejo atualizado');   // desenhar antes de fechar: o foco volta ao desejo
 }
 function gotoWishImport(){
   const btn=Array.prototype.find.call(document.querySelectorAll('.nav-btn'),b=>/wishlist/i.test(b.textContent));
@@ -303,16 +334,28 @@ async function advanceWish(id){
   const w=STATE.wish.find(x=>x.id===id); if(!w) return;
   const flow={desejado:'comprado',comprado:'adicionado'};
   const next=flow[w.status||'desejado']; if(!next) return;
+  const lugar=wishTabItems().findIndex(x=>x.id===id);
   if(next==='adicionado'){
     const libId=STATE.libs[0]?.id||'';
-    try{ await DB.addBook({ title:w.title, author:w.author||'', cover:w.cover||'', library:libId, status:'nao-lido', added:new Date().toISOString() }); }catch(_){}
+    try{ await DB.addBook({ title:w.title, author:w.author||'', cover:w.cover||'', library:libId, status:'nao-lido', added:new Date().toISOString() }); }
+    catch(e){ registarFalha('desejo para a estante',e); return; }   // o livro não entrou: o desejo fica em «Comprados»
   }
-  await DB.updateWish(id,{status:next}); unsavedChanges=true; wishTab=next; afterSave(); renderWishlist();
+  await DB.updateWish(id,{status:next}); unsavedChanges=true; afterSave();
+  // No Quadro, o ecrã segue o desejo. Na Lista fica onde está, para tratar vários de seguida.
+  if(wishView==='lista'){
+    renderWishlist();
+    const botoes=document.querySelectorAll('.wish-lista .wish-advance');   // o foco passa ao desejo seguinte
+    botoes[Math.min(lugar,botoes.length-1)]?.focus({preventScroll:true});
+    showToast(next==='comprado'?`«${w.title}» passou para «Comprados»`:`«${w.title}» está na estante`);
+    return;
+  }
+  wishTab=next; renderWishlist();
 }
 async function deleteWish(id){
   const w=STATE.wish.find(x=>x.id===id);
   if(!await askConfirm(`Apagar «${w&&w.title?w.title:'este desejo'}» da wishlist?`,{ok:'Apagar',danger:true})) return;
   await DB.deleteWish(id); unsavedChanges=true; afterSave(); renderWishlist();
+  if($('book-modal').classList.contains('open')) closeModal();   // apagado a partir de «Editar desejo»
 }
 
 // ── Formulário de adicionar à wishlist ────────────────────────────────────
@@ -325,9 +368,8 @@ async function saveNewWish(){
   const title=($('wish-title')?.value||'').trim();
   if(!title){ const st=$('wish-add-status'); if(st){ st.className='isbn-status is-error'; st.textContent='O título é obrigatório.'; } $('wish-title')?.focus(); return; }
   const isbn=($('wish-isbn')?.value||'').replace(/[^0-9X]/gi,'');
-  let cover='';
   // Tentar buscar capa se tiver ISBN ou título+autor
-  try{ cover=await findCover({title,author:($('wish-author')?.value||'').trim(),isbn}); }catch(_){}
+  const cover=await findCover({title,author:($('wish-author')?.value||'').trim(),isbn});
   const wish={
     title,
     author:($('wish-author')?.value||'').trim(),
@@ -367,7 +409,7 @@ async function runWishImport(){
   if(!lines.length){ st.className='isbn-status is-error'; st.textContent='Nenhum título válido encontrado.'; return; }
   const btn=$('wish-import-btn'); if(btn){ btn.disabled=true; btn.textContent='A importar…'; }
   st.className='isbn-status is-loading'; st.innerHTML=`<span class="isbn-spin"></span>A importar ${lines.length} item(ns)…`;
-  let ok=0, fail=0;
+  const imp=iniciarImportacao('Lista da Wishlist'); let ok=0, fail=0;
   for(const line of lines){
     // Aceita "Título — Autor" ou "Título - Autor" ou só "Título".
     // O hífen só separa com espaços dos dois lados («Tornar-se» fica inteiro).
@@ -375,26 +417,27 @@ async function runWishImport(){
     const title=parts[0]?.trim();
     const author=parts[1]?.trim()||'';
     if(!title){ fail++; continue; }
-    let cover='';
-    try{ cover=await findCover({title,author}); }catch(_){}
+    const cover=await findCover({title,author});
     try{
-      await DB.addWish({ title, author, cover, status:'desejado', added:new Date().toISOString() });
+      await imp.desejo({ title, author, cover, status:'desejado', added:new Date().toISOString() });
       ok++;
     }catch(_){ fail++; }
     // Throttle para não sobrecarregar
     await new Promise(r=>setTimeout(r,150));
     st.innerHTML=`<span class="isbn-spin"></span>Importados ${ok} de ${lines.length}…`;
   }
-  unsavedChanges=true; afterSave();
+  const anular=imp.fim(); unsavedChanges=true; afterSave();
   if(btn){ btn.disabled=false; btn.textContent='Importar para wishlist'; }
   st.className='isbn-status is-done';
   st.textContent=`Importação concluída: ${ok} adicionado(s)${fail?', '+fail+' erro(s)':''}.`;
   ta.value='';
-  if(currentView==='wishlist'){ renderWishlist(); showToast(`${ok} ${ok===1?'desejo afixado':'desejos afixados'} na wishlist${fail?` · ${fail} com erro`:''}`); }
+  if(currentView==='wishlist'){ renderWishlist(); showToast(`${ok} ${ok===1?'desejo afixado':'desejos afixados'} na wishlist${fail?` · ${fail} com erro`:''}${anular}`); }
 }
 
 registar({
   setWishTab: ({ id }) => setWishTab(id),
+  setWishView: ({ arg }) => setWishView(arg),
+  clearWishFilters: () => clearWishFilters(),
   toggleWishBulk: () => toggleWishBulk(),
   wishSelectAll: () => wishSelectAll(),
   wishSelectNone: () => wishSelectNone(),
@@ -415,4 +458,4 @@ registar({
 });
 // Chamadas pelo app.js (navegação) e pelos testes.
 export { renderWishlist };
-Object.assign(window, { renderWishlist, setWishTab, openWishEdit, advanceWish, deleteWish, wishBulkDelete });
+Object.assign(window, { renderWishlist, setWishTab, setWishView, openWishEdit, advanceWish, deleteWish, wishBulkDelete });

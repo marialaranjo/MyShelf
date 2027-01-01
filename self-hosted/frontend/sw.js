@@ -7,7 +7,10 @@
 const CACHE_NAME = 'biblio-shell-v3';
 // Na construção da imagem, scripts/versoes.mjs põe aqui a versão de cada ficheiro e
 // muda o nome da cache, para uma instalação nova nunca misturar ficheiros de versões diferentes.
-const SHELL_FILES = ['/', 'index.html', 'app.js', 'lib/ponte.js', 'lib/html.js', 'lib/livros.js', 'lib/texto.js', 'lib/acoes.js', 'views/adicionar.js', 'views/admin.js', 'views/estante.js', 'views/importar.js', 'views/resumo.js', 'views/wishlist.js', 'views/wishlist-ferramentas.js', 'manifest.json', 'icon.svg'];
+const SHELL_FILES = ['/', 'index.html', 'app.js', 'lib/ponte.js', 'lib/html.js', 'lib/livros.js', 'lib/texto.js', 'lib/acoes.js', 'lib/avisos.js', 'lib/local.js', 'lib/etiquetas.js', 'lib/estados.js', 'lib/importacoes.js', 'lib/copias.js', 'lib/emprestimos.js', 'lib/desejos.js', 'lib/fila.js', 'lib/sessoes.js', 'views/adicionar.js', 'views/anular-importacao.js', 'views/admin.js', 'views/capas.js', 'views/comecar-do-zero.js', 'views/estante.js', 'views/etiquetas.js', 'views/importar.js', 'views/localizacao.js', 'views/pessoas.js', 'views/resumo.js', 'views/sem-rede.js', 'views/sessao.js', 'views/wishlist.js', 'views/wishlist-ferramentas.js', 'views/wishlist-lista.js', 'manifest.json', 'icon.svg'];
+// Capas dos livros, que vêm de outros sites. Ficam à parte da app shell: sobrevivem a uma
+// versão nova. Quem apaga as que já não fazem falta é a página (views/capas.js).
+const CAPAS_CACHE = 'biblio-capas';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
@@ -17,16 +20,35 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME && k !== CAPAS_CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
+
+// Uma capa não muda no mesmo endereço: se já está guardada, não vai à rede. Primeiro pede-se de
+// maneira a saber se veio bem (CORS); os sites que não o permitem dão uma resposta opaca, que
+// também se guarda (se afinal não abrir como imagem, a página manda-a esquecer).
+const semCors = new Set();
+async function capa(e) {
+  const url = e.request.url, host = new URL(url).host;
+  const cache = await caches.open(CAPAS_CACHE);
+  const guardada = await cache.match(url, { ignoreVary: true });
+  if (guardada) return guardada;
+  let res = null;
+  if (!semCors.has(host)) res = await fetch(url, { mode: 'cors', credentials: 'omit' }).catch(() => null);
+  if (!res) { res = await fetch(url, { mode: 'no-cors', credentials: 'omit' }); semCors.add(host); }
+  if (res.ok || res.type === 'opaque') e.waitUntil(cache.put(url, res.clone()).catch(err => console.warn('[capas] não guardada:', err)));
+  return res;
+}
 
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== location.origin) return;      // fontes/externos: direto à rede
+  if (url.origin !== location.origin) {             // externos: só as imagens (capas); o resto vai direto à rede
+    if (req.destination === 'image' && /^https?:$/.test(url.protocol)) e.respondWith(capa(e));
+    return;
+  }
   if (url.pathname.startsWith('/api/')) return;     // PocketBase: sempre rede, nunca cache
 
   e.respondWith(

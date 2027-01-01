@@ -306,6 +306,7 @@ body{
 .pip-lendo{background:var(--orange-mid)}
 .pip-lido{background:#6bb56b}
 .pip-para{background:rgba(255,255,255,.25)}
+.pip-desisti{background:var(--text)}
 
 /* ── COVER COLORS ── */
 .c-navy    {background:linear-gradient(160deg,#1c3358,#2a4e7a)}
@@ -414,6 +415,7 @@ body{
 .mb-lendo{background:var(--orange-bg);color:var(--orange-mid);border:1px solid rgba(184,94,40,.2)}
 .mb-lido{background:var(--green-bg);color:var(--green-mid);border:1px solid rgba(74,107,77,.2)}
 .mb-para{background:var(--surface3);color:var(--text3);border:1px solid var(--border-light)}
+.mb-desisti{background:none;color:var(--text2);border:1px dashed var(--text4)}
 .modal-title{font-family:'Instrument Serif',serif;font-size:1.35rem;font-weight:400;font-style:italic;letter-spacing:-.01em;line-height:1.2;color:var(--text);margin-bottom:5px;text-wrap:balance}
 .modal-author{font-size:.95rem;color:var(--text3);font-weight:500;margin-bottom:12px}
 .modal-stars{display:flex;gap:3px;margin-bottom:10px}
@@ -468,6 +470,7 @@ body{
 .btn-lend:active{transform:scale(0.97) translateY(1px)}
 .btn-delete{flex:1;min-width:80px;font-family:'DM Sans',sans-serif;font-size:.889rem;font-weight:700;padding:13px 14px;border-radius:var(--radius-lg);background:transparent;color:var(--red-mid);border:1.5px solid rgba(168,64,48,.28);cursor:pointer;min-height:48px;transition:all .15s,transform .1s var(--spring)}
 @media (hover:hover){.btn-delete:hover{background:rgba(168,64,48,.07);border-color:var(--red-mid)}}
+.btn-delete:disabled{opacity:.45;cursor:not-allowed}
 .btn-delete:active{transform:scale(0.97) translateY(1px)}
 
 /* ===== APP VIEWS (Stats / Adicionar / Coleções / Wishlist) ===== */
@@ -489,7 +492,7 @@ body{
 .bar-lbl{width:84px;flex-shrink:0;font-size:.889rem;font-weight:600;color:var(--text2)}
 .bar-track{flex:1;height:14px;background:var(--surface3);border-radius:8px;overflow:hidden}
 .bar-fill{height:100%;border-radius:8px;transition:width .7s var(--spring)}
-.bar-lido{background:var(--green-mid)}.bar-lendo{background:var(--orange-mid)}.bar-para{background:var(--text4)}
+.bar-lido{background:var(--green-mid)}.bar-lendo{background:var(--orange-mid)}.bar-para{background:var(--text4)}.bar-desisti{background:var(--gold)}
 .bar-val{width:30px;text-align:right;font-size:.889rem;font-weight:700;color:var(--text3);font-variant-numeric:tabular-nums}
 .two-col{display:grid;grid-template-columns:1fr 1fr;gap:18px}
 @media(max-width:720px){.two-col{grid-template-columns:1fr}}
@@ -1167,6 +1170,9 @@ textarea:focus-visible,
 .top-reader .ta-chev{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;color:var(--text3)}
 .top-reader{min-height:48px}
 .account-menu{position:absolute;right:0;top:calc(100% + 8px);width:320px;max-width:calc(100vw - 24px);background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-lg);padding:8px;z-index:var(--z-menu)}
+/* Num ecrã baixo, o menu desliza por dentro em vez de ficar por baixo da barra de navegação. */
+.account-menu{max-height:calc(100vh - 180px);max-height:calc(100dvh - 180px - env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain}
+body.nav-top .account-menu{max-height:calc(100vh - 100px)}
 .account-menu[hidden]{display:none}
 .am-head{padding:8px 12px 4px;font-size:.889rem;color:var(--text3)}
 .am-item{display:flex;width:100%;align-items:center;min-height:52px;padding:0 12px;border:0;background:none;border-radius:var(--radius-sm);cursor:pointer;text-align:left;font:inherit;font-size:1rem;color:var(--text)}
@@ -1270,6 +1276,17 @@ textarea:focus-visible,
 
 /* ── Ordenar (lista de escolha) ── */
 .cat-select{min-height:44px;padding:0 40px 0 14px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface2);color:var(--text);font:inherit;font-size:.944rem;font-weight:600;cursor:pointer}
+.cat-local{max-width:min(100%,280px)}
+/* ── Etiquetas ── */
+.etq-lista{display:flex;flex-wrap:wrap;gap:8px}
+.etq-ficha{margin:0 0 18px}
+.etq{min-height:44px;max-width:100%;padding:0 16px;border:1.5px solid var(--border);border-radius:100px;background:var(--surface);color:var(--text2);font:inherit;font-size:.889rem;font-weight:600;overflow-wrap:anywhere;cursor:pointer}
+.etq[aria-pressed="true"]{background:var(--green-bg);border-color:var(--green-mid);color:var(--green)}
+.etq[aria-pressed="true"]::before{content:"✓ "/""}
+.etq:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.etq-dica{margin:6px 0 10px;font-size:.889rem;color:var(--text3)}
+.etq-tirar{border:0;margin:0;padding:0;min-width:0}
+.etq-tirar legend{font-size:.889rem;font-weight:700;color:var(--text3);padding:0;margin-bottom:6px}
 .cat-select:focus-visible{outline:3px solid var(--focus,#2f5f9e);outline-offset:2px}
 
 /* ── Vista Lista: uma linha por livro ── */
@@ -1290,10 +1307,11 @@ textarea:focus-visible,
 .bl-lendo{background:var(--orange-bg);color:var(--orange-mid)}
 .bl-lido{background:var(--green-bg);color:var(--green)}
 .bl-para{background:var(--surface2);color:var(--text3)}
+.bl-desisti{color:var(--text2);border:1px dashed var(--text4)}
 .bl-check{position:absolute;top:8px;left:8px;width:24px;height:24px;border-radius:50%;background:var(--green-mid);color:#fff;font-weight:700;display:grid;place-items:center;font-size:.889rem}
 @media(prefers-reduced-motion:reduce){.bl-row{transition:none}}
 @media(max-width:700px){
-  .cat-select{width:100%}
+  .cat-select,.cat-local{width:100%;max-width:none}
   .book-list-wrap{margin:6px 10px 0;width:auto}
   .bl-row{grid-template-columns:44px minmax(0,1fr);padding:10px 14px}
   .bl-st{grid-column:2;justify-self:start}
@@ -1314,16 +1332,34 @@ textarea:focus-visible,
 .ext-det ul{margin:4px 0 0;padding-left:20px;max-height:240px;overflow:auto}
 .ext-det li{padding:3px 0}
 .ext-m{color:var(--text3);font-size:.889rem}
+h2.edit-head{font-weight:400}
+.ext-plan h3{margin:0}
+.imp-rec{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.imp-rec .btn-lend{flex:none}
+
+/* ── Sem ligação: faixa por baixo do cabeçalho e painel «Por enviar» ── */
+.rede-faixa{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 14px;min-height:44px;padding:4px 16px;background:var(--surface2);border-bottom:1px solid var(--border);color:var(--text);font-size:.944rem;text-align:center}
+.rede-faixa[hidden],.rede-faixa [hidden]{display:none}
+.rede-faixa button{min-height:44px;padding:0 14px;border:0;background:none;color:var(--text);font:inherit;font-weight:700;text-decoration:underline;cursor:pointer}
+.pe-ul{list-style:none;padding:0}
+.pe-ul .imp-rec>span{min-width:0;overflow-wrap:anywhere}
+.pe-nao{display:flex;gap:10px;margin-bottom:14px}
 
 /* ── «Li hoje» no calendário ── */
 .lihoje{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:14px;padding-top:14px;border-top:1px dashed var(--border)}
 .lihoje-btn{min-height:44px;padding:0 20px;border:0;border-radius:100px;background:var(--green-mid);color:#fff;font:inherit;font-weight:700;cursor:pointer}
 @media (hover:hover){.lihoje-btn:hover{background:var(--green)}}
-.lihoje-btn:focus-visible,.lihoje-cancel:focus-visible,.lihoje-form select:focus-visible{outline:3px solid var(--focus,#2f5f9e);outline-offset:2px}
+.lihoje-btn:focus-visible,.lihoje-cancel:focus-visible,.lihoje-form select:focus-visible,.lihoje-form input:focus-visible{outline:3px solid var(--focus,#2f5f9e);outline-offset:2px}
 .lihoje-hint{font-size:.889rem;color:var(--text3)}
 .lihoje-form{flex-direction:column;align-items:stretch}
 .lihoje-form label{font-weight:700}
-.lihoje-form select{min-height:48px;padding:0 12px;border:1.5px solid #cbbda4;border-radius:8px;background:#fffdf8;color:#1e1510;font:inherit}
+.lihoje-form select,.lihoje-form input{min-height:48px;padding:0 12px;border:1.5px solid #cbbda4;border-radius:8px;background:#fffdf8;color:#1e1510;font:inherit}
+.lihoje-form input{max-width:160px}
+/* Sem isto, um título comprido alargava a lista para fora do ecrã. O contain:paint corta o texto
+   que sobra: no WebKit, sem ele, cada desenho da página passava de 16 ms para mais de 1 s. */
+.lihoje-form select{width:100%;min-width:0;text-overflow:ellipsis;contain:paint}
+.lihoje-erro{margin:0;color:var(--red-mid);font-weight:700}
+.lihoje-erro:empty{display:none}
 .lihoje-actions{display:flex;gap:10px;flex-wrap:wrap}
 .lihoje-cancel{min-height:44px;padding:0 18px;border:1.5px solid var(--border);border-radius:100px;background:transparent;color:var(--text2);font:inherit;font-weight:700;cursor:pointer}
 
@@ -1372,6 +1408,7 @@ textarea:focus-visible,
 .adm-panel h2{font-size:1.2rem;font-weight:700;margin:0 0 10px;color:var(--text)}
 .adm-panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .adm-hint{color:var(--text3);font-size:.944rem;margin:0 0 12px}
+.adm-copia{margin:0 0 10px}.adm-copia .adm-hint{margin:6px 0 0}
 .adm-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:12px}
 .adm-tile{border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px 14px;background:var(--bg);display:grid;gap:6px}
 .adm-k{font-size:.889rem;color:var(--text3)}
@@ -1471,7 +1508,16 @@ textarea:focus-visible,
   .shelf-context .cat-more{width:auto;order:2;margin-left:auto}
   .shelf-context .bulk-toggle{order:3;margin-left:0}
   .cat-controls{width:auto;flex-wrap:nowrap;gap:18px}
-  .cat-group{flex-direction:row;align-items:center;gap:8px}
+  /* com o filtro «Onde está», os controlos já não cabem ao lado do título: passam para a linha de baixo */
+  .shelf-context:has(.cat-local){flex-wrap:wrap}
+  .shelf-context:has(.cat-local) .bulk-toggle{order:2;margin-left:auto}
+  .shelf-context:has(.cat-local) .cat-more{order:3;width:100%;margin-left:0}
+  .cat-group{flex-direction:row;align-items:center;gap:8px;min-width:0}
+  /* com os dois filtros («Onde está» e «Etiqueta»), encolhem as listas de escolha, nunca os botões nem os nomes */
+  .cat-group:first-child{flex:none}
+  .cat-seg{flex-wrap:nowrap}
+  .cat-label{white-space:nowrap}
+  .cat-select{min-width:0;text-overflow:ellipsis}
 }
 
 /* ── Desejos, empréstimos e atrasos ── */
@@ -1480,6 +1526,20 @@ textarea:focus-visible,
 @media (hover:hover){.loan-extend:hover{border-color:var(--green-mid);color:var(--green)}}
 .loan-acts{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto;justify-content:flex-end}
 .loan-acts .loan-return{margin-left:0}
+/* Empréstimos por pessoa */
+.pes-lista,.pes-hist{list-style:none;margin:0;padding:0}
+.pes-lista li+li,.pes-item+.pes-item{border-top:1px solid var(--border-light)}
+.pes{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;width:100%;min-height:56px;padding:10px 4px;border:0;background:transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.pes:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.pes-nome{width:100%;font-weight:700;overflow-wrap:anywhere}
+.pes-num{font-size:.889rem;color:var(--text3);margin-right:auto}
+@media (hover:hover){.pes:hover .pes-nome{text-decoration:underline}}
+.pes-item{padding:14px 0}
+.pes-livro{font-family:'Instrument Serif',serif;font-style:italic;font-size:1.28rem;line-height:1.1;color:var(--text);overflow-wrap:anywhere}
+.pes-autor,.pes-datas{font-size:.889rem;color:var(--text3);margin-top:3px}
+.pes-item .loan-pill{display:inline-block;margin-top:8px}
+.pes-hist+.edit-actions{margin-top:14px}
+.pes-sug{margin-top:10px}
 .lx-hint{font-size:.889rem;color:var(--text3);margin:-4px 0 14px}
 .late-banner{background:var(--surface);border:1.5px solid var(--border);border-left:6px solid var(--orange-mid);border-radius:var(--radius);padding:14px 18px;margin:0 0 22px;box-shadow:var(--shadow);color:var(--text)}
 .late-banner-t{font-weight:800;font-size:1rem;margin-bottom:6px}
@@ -1517,6 +1577,40 @@ body:not(.nav-top) .bulk-bar{bottom:84px}
   #wish-bulk-bar > *{flex:none}
 }
 :root[data-ambiente="noturna"] .bulk-bar button.danger:not(:hover){color:#f4a093;border-color:#f4a093}
+
+/* ── Wishlist: filtros e vista Lista ── */
+.wish-controls{align-items:flex-end;margin:0 0 18px}
+.wish-controls .cat-group{flex-direction:column;align-items:stretch;min-width:0}
+.wish-controls .cat-group.wish-vista .cat-seg{grid-template-columns:repeat(2,minmax(0,1fr))}
+.wish-controls .cat-select{min-height:52px}
+.wish-n{display:flex;align-items:center;gap:4px 14px;flex-wrap:wrap;min-height:48px;margin:0;color:var(--text2)}
+@media(min-width:701px){.wish-controls .cat-select{width:auto;max-width:300px}}
+@media(max-width:700px){
+  .wish-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .wish-controls :is(.wish-vista,.wish-n){grid-column:1/-1}
+  .wish-vista .cat-label{display:none}
+}
+.wish-lista .wish-cover{width:44px;height:62px;position:relative;overflow:hidden}
+.wish-lista .prio{white-space:nowrap}
+.wish-lista .prio-media{color:var(--green)}
+.wish-lista .prio-baixa{color:var(--text2)}
+.wl-item{display:flex;align-items:center;gap:14px;padding-right:20px}
+.wl-item .bl-row{flex:1;min-width:0}
+.wl-item .wish-store{flex:none;display:inline-flex;align-items:center;min-height:48px;color:var(--text2)}
+.wl-item .wish-advance{flex:none;width:auto;min-width:104px;min-height:48px;margin:0}
+.wish-lista .wish-pick{grid-template-columns:24px 44px minmax(0,1fr) auto;padding-top:10px}
+.wish-lista .wish-pick .wish-check{position:static}
+.wish-lista .wish-pick:is(.is-selected,:focus-within){outline-offset:-3px}
+.wish-lista .wish-pick.is-selected:not(:focus-within){outline:none}
+@media(max-width:700px){
+  .wl-item{gap:6px;padding-right:12px}
+  .wl-item .wish-store{display:none}
+  .wl-item .wish-advance{min-width:92px}
+  .wish-lista .bl-row{padding-left:12px;padding-right:4px;gap:4px 12px}
+  .wish-lista .prio{grid-column:2;justify-self:start}
+  .wish-lista .wish-pick{grid-template-columns:24px 44px minmax(0,1fr)}
+  .wish-lista .wish-pick .prio{grid-column:3}
+}
 
 /* ── Separar título e autor ── */
 .split-intro{font-size:.944rem;color:var(--text2);margin:0 0 10px;line-height:1.5}
@@ -1571,7 +1665,7 @@ body:not(.nav-top) .bulk-bar{bottom:84px}
   </a>
   <div class="search-wrap">
     <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-    <input id="search-input" class="search-input" type="search" placeholder="Pesquisar livros, autores…" aria-label="Pesquisar livros e autores">
+    <input id="search-input" class="search-input" type="search" placeholder="Pesquisar livros, autores, estantes…" aria-label="Pesquisar livros, autores, estantes e etiquetas">
   </div>
   <div class="top-actions">
     <button class="btn-pill" id="aler-pill" data-action="gotoALer" title="Ver o que estou a ler">A ler <span id="aler-count">0</span></button>
@@ -1591,6 +1685,7 @@ body:not(.nav-top) .bulk-bar{bottom:84px}
         <button type="button" class="am-item" data-action="openPagesTool">Completar páginas</button>
         <button type="button" class="am-item" data-action="saveJSON">Fazer cópia de segurança</button>
         <button type="button" class="am-item" data-action="loadJSON">Restaurar uma cópia</button>
+        <button type="button" class="am-item" data-action="openComecarDoZero">Começar do zero…</button>
         <div class="am-sep"></div>
         <button type="button" class="am-item" id="am-admin" hidden data-action="openAdmin">Administração</button>
         <div class="am-sep" id="am-logout-sep" hidden></div>
@@ -1599,12 +1694,17 @@ body:not(.nav-top) .bulk-bar{bottom:84px}
     </div>
   </div>
 </header>
+<div class="rede-faixa" id="rede-faixa" hidden>
+  <span id="rede-texto" role="status"></span>
+  <button type="button" id="rede-ver" data-action="openPorEnviar" aria-haspopup="dialog" hidden>Ver</button>
+</div>
 
 <div class="filter-bar">
   <button class="fchip active" data-action="setFilter" data-arg="">Todos</button>
   <button class="fchip" data-action="setFilter" data-arg="a-ler">A ler</button>
   <button class="fchip" data-action="setFilter" data-arg="lido">Lidos</button>
   <button class="fchip" data-action="setFilter" data-arg="para-ler">Para ler</button>
+  <button class="fchip" data-action="setFilter" data-arg="desisti">Desisti</button>
 </div>
 
 <main class="main" id="main"></main>

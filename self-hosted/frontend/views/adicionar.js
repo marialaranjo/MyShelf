@@ -5,6 +5,9 @@
 // showToast, CAMERA_SCAN_SUPPORTED, ZXING_SRC e unsavedChanges.
 import { escHtml, escAttr, safeUrl } from '../lib/html.js';
 import { registar } from '../lib/acoes.js';
+import { registarFalha } from '../lib/avisos.js';
+import { camposLocal, lerCamposLocal } from './localizacao.js';
+import { campoEtiquetas, lerCampoEtiquetas } from './etiquetas.js';
 
 let pendingBook=null;   // livro encontrado à espera de confirmação
 let sessionAdded=[];
@@ -78,7 +81,9 @@ function renderAdd(){
               <div class="efield"><label for="man-year">Ano</label><input id="man-year" type="text" inputmode="numeric" placeholder="2024" maxlength="4"></div>
             </div>
             <div class="efield"><label for="man-publisher">Editora</label><input id="man-publisher" type="text" placeholder="Ex.: Climepsi Editores"></div>
-            <div class="efield"><label for="man-lib">Coleção / Localização</label><select id="man-lib"><option value="">Sem coleção</option></select></div>
+            <div class="efield"><label for="man-lib">Coleção</label><select id="man-lib"><option value="">Sem coleção</option></select></div>
+            <div id="man-local"></div>
+            <div id="man-tags"></div>
             <div class="efield">
               <label>Quantidade</label>
               <div class="qty-row">
@@ -117,6 +122,8 @@ function setAddMode(btn,mode){
   const f=$(focusMap[mode]); if(f) f.focus();
   // Preencher o dropdown de coleções no formulário manual
   if(mode==='manual'){
+    const local=$('man-local'); if(local&&!local.firstChild) local.innerHTML=String(camposLocal('man'));
+    const tags=$('man-tags'); if(tags&&!tags.firstChild) tags.innerHTML=String(campoEtiquetas('man'));
     const sel=$('man-lib');
     if(sel && STATE.libs.length){
       sel.innerHTML='<option value="">Sem coleção</option>'+STATE.libs.map(l=>
@@ -139,9 +146,10 @@ async function searchIsbn(){
   if(raw.length<10){ status.className='isbn-status is-error'; status.textContent='Introduz um ISBN válido (10 ou 13 dígitos).'; input.focus(); return; }
   btn.disabled=true; btn.textContent='A procurar…';
   status.className='isbn-status is-loading'; status.innerHTML='<span class="isbn-spin"></span>A procurar o livro…';
-  const data=await lookupISBN(raw);
+  let data=null, falha='';
+  try{ data=await lookupISBN(raw); }catch(e){ registarFalha('pesquisa por ISBN',e); falha='Não encontrei o livro: '+e.message; }
   btn.disabled=false; btn.textContent='Pesquisar';
-  if(!data){ status.className='isbn-status is-error'; status.textContent='Livro não encontrado nas bases de dados.'; return; }
+  if(!data){ status.className='isbn-status is-error'; status.textContent=falha||'Livro não encontrado nas bases de dados.'; return; }
   pendingBook=data; showFound(status,data);
 }
 function showFound(statusEl,data){
@@ -181,9 +189,10 @@ async function searchTitulo(){
   if(t.length<2){ status.className='isbn-status is-error'; status.textContent='Escreve o título do livro.'; ti.focus(); return; }
   btn.disabled=true; btn.textContent='A procurar…';
   status.className='isbn-status is-loading'; status.innerHTML='<span class="isbn-spin"></span>A procurar nas bases de dados…';
-  tituloResults=await searchByText([t,a].filter(Boolean).join(' '));
+  let falha=''; tituloResults=[];
+  try{ tituloResults=await searchByText([t,a].filter(Boolean).join(' ')); }catch(e){ registarFalha('pesquisa por título',e); falha='Sem resultados: '+e.message; }
   btn.disabled=false; btn.textContent='Procurar';
-  if(!tituloResults.length){ status.className='isbn-status is-error'; status.textContent='Sem resultados.'; return; }
+  if(!tituloResults.length){ status.className='isbn-status is-error'; status.textContent=falha||'Sem resultados.'; return; }
   status.className='isbn-status';
   status.innerHTML=tituloResults.map((r,i)=>{
     const initial=escHtml((r.title||'?').charAt(0).toUpperCase());
@@ -200,7 +209,7 @@ async function confirmTituloAdd(i){
   if(biblioReadsDisponivel&&r.title){
     try{ const url=await pesquisarGoodreadsPorISBN(`${r.title} ${r.author||''}`.trim());
       if(url){ const e=await enriquecerComGoodreads(url); r.goodreadsUrl=url; r.goodreadsData=e; r.goodreadsEnrichedAt=e.enriquecidoEm;
-        if(!r.cover&&e.capa) r.cover=e.capa; if(!r.pagesTotal&&e.paginas) r.pagesTotal=e.paginas; } }catch(_){}
+        if(!r.cover&&e.capa) r.cover=e.capa; if(!r.pagesTotal&&e.paginas) r.pagesTotal=e.paginas; } }catch(e){ registarFalha('Goodreads',e); }   // o livro entra na mesma, sem estes extras
   }
   const libId=STATE.libs[0]?.id||'';
   const book=await DB.addBook({...r,library:libId,status:'nao-lido',added:new Date().toISOString()});
@@ -238,7 +247,7 @@ async function confirmManualAdd(){
     isbn:($('man-isbn')?.value||'').replace(/[^0-9X]/gi,''),
     publisher:($('man-publisher')?.value||'').trim(),
     year:($('man-year')?.value||'').trim(),
-    library:$('man-lib')?.value||'',
+    library:$('man-lib')?.value||'', location:lerCamposLocal('man'), tags:lerCampoEtiquetas('man'),
     cover:($('man-cover')?.value||'').trim(),
     notes:($('man-notes')?.value||'').trim(),
     quantity:manualQty,
@@ -249,6 +258,7 @@ async function confirmManualAdd(){
   unsavedChanges=true; afterSave();
   // Reset do formulário
   ['man-title','man-author','man-isbn','man-year','man-publisher','man-cover','man-notes'].forEach(id=>{ const el=$(id); if(el) el.value=''; });
+  const tags=$('man-tags'); if(tags) tags.innerHTML=String(campoEtiquetas('man'));   // ao contrário da estante, mudam de livro para livro
   manualQty=1; const qv=$('man-qty'); if(qv) qv.textContent='1';
   const box=$('man-cover-preview'); if(box) box.textContent='📚';
   const st=$('man-status'); if(st){ st.className='isbn-status is-done'; st.textContent='Adicionado à estante ✓ — pronto para o próximo.'; }
@@ -270,8 +280,9 @@ async function procScan(raw){
   // (addBook trata a fusão — não reaproveitar dup como dados, para não repetir
   // a quantidade já existente).
   if(st) st.textContent=dup?'Já tens este — a somar exemplar…':'A procurar…';
-  const data=dup?{isbn}:await lookupISBN(isbn);
-  if(!data){ if(st) st.textContent='Não encontrado'; setTimeout(()=>{ if(st) st.textContent='Pronto para scan'; },1800); return; }
+  let data=dup?{isbn}:null, falha='';
+  if(!dup) try{ data=await lookupISBN(isbn); }catch(e){ registarFalha('leitor',e); falha=`${isbn} não foi adicionado: ${e.message}`; showToast(falha); }
+  if(!data){ if(st) st.textContent=falha||'Não encontrado'; setTimeout(()=>{ if(st) st.textContent='Pronto para scan'; },1800); return; }
   const libId=STATE.libs[0]?.id||'';
   const book=await DB.addBook({...data,isbn,library:libId,status:'nao-lido',added:new Date().toISOString()});
   sessionAdded.unshift(book); unsavedChanges=true; afterSave();
@@ -289,20 +300,27 @@ async function connectBT(btn){
     const s=$('bt-state'); if(s) s.textContent='Ligado';
     if(btn){ btn.textContent='Desligar'; btn.classList.add('on'); }
     readBT();
-  }catch(e){ showToast('Erro BT: '+e.message); }
+  }catch(e){ btPort=null; showToast('Erro BT: '+e.message); }
 }
 async function readBT(){
-  const dec=new TextDecoder();
+  const dec=new TextDecoder(), reader=btReader;
   try{
     while(true){
-      const {value,done}=await btReader.read(); if(done) break;
+      const {value,done}=await reader.read(); if(done) break;
       btBuffer+=dec.decode(value);
       if(btBuffer.includes('\n')||btBuffer.includes('\r')){ const isbn=btBuffer.replace(/\s/g,''); btBuffer=''; if(isbn) procScan(isbn); }
     }
-  }catch{}
+  }catch(e){
+    registarFalha('leitor Bluetooth',e);
+    if(btReader!==reader) return;   // já tinha sido desligado no botão
+    await disconnectBT(); showToast('O leitor Bluetooth desligou-se. Carrega em «Ligar» para voltar a usá-lo.');
+  }
 }
 async function disconnectBT(){
-  try{ if(btReader){ await btReader.cancel(); btReader=null; } if(btPort){ await btPort.close(); btPort=null; } }catch{}
+  const reader=btReader, port=btPort; btReader=null; btPort=null; btBuffer='';
+  try{ if(reader) await reader.cancel(); }catch(e){ registarFalha('leitor Bluetooth: parar',e); }
+  // Sem libertar o leitor, o browser recusa fechar a porta (e o leitor não voltava a ligar).
+  try{ if(reader) reader.releaseLock(); if(port) await port.close(); }catch(e){ registarFalha('leitor Bluetooth: fechar',e); }
   const s=$('bt-state'); if(s) s.textContent='Desligado';
   const b=$('bt-btn'); if(b){ b.textContent='Ligar'; b.classList.remove('on'); }
 }

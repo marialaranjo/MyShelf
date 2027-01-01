@@ -5,7 +5,9 @@
 // Nunca intercepta /api/* — PocketBase é sempre pedido à rede a sério; a
 // app já sabe lidar com essas falhas (ver DB em app.js).
 const CACHE_NAME = 'biblio-shell-v3';
-const SHELL_FILES = ['/', 'index.html', 'app.js', 'manifest.json', 'icon.svg'];
+// Na construção da imagem, scripts/versoes.mjs põe aqui a versão de cada ficheiro e
+// muda o nome da cache, para uma instalação nova nunca misturar ficheiros de versões diferentes.
+const SHELL_FILES = ['/', 'index.html', 'app.js', 'lib/ponte.js', 'lib/html.js', 'lib/livros.js', 'lib/texto.js', 'lib/acoes.js', 'views/adicionar.js', 'views/admin.js', 'views/estante.js', 'views/importar.js', 'views/resumo.js', 'views/wishlist.js', 'views/wishlist-ferramentas.js', 'manifest.json', 'icon.svg'];
 
 self.addEventListener('install', e => {
   self.skipWaiting();

@@ -1,7 +1,8 @@
 name: Validar
 
 # Corre em cada PR e em cada push para o main: sintaxe, regras da CSP,
-# ficheiros em falta, chaves de API e os casos do script das páginas.
+# ficheiros em falta, chaves de API, os casos do script das páginas e a catraca da
+# dívida técnica (scripts/catraca.json). Em PRs, verifica também o changelog.d/.
 on:
   pull_request:
   push:
@@ -18,7 +19,14 @@ jobs:
         working-directory: self-hosted
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # a verificação do changelog compara o PR com a base
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: node scripts/validate.js
+      - name: Changelog em changelog.d/ (só em PRs)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: node scripts/changelog.js verificar-pr "$BASE"

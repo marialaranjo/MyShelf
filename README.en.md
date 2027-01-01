@@ -71,10 +71,12 @@ myshelf/
     ├── docker-compose.yml
     ├── docker-compose.local.yml    local test (see docs/testar-localmente.md)
     ├── env.example
-    ├── frontend/                   index.html + app.js
+    ├── frontend/                   index.html, app.js, views/ (screens), lib/ (shared functions)
     ├── nginx/                      reverse proxy, security headers, API proxies
     ├── pocketbase/                 Dockerfile + migrations + pb_hooks (invites)
-    └── scripts/                    validate.js, backfill-pages.mjs
+    ├── scripts/                    validate.js, versoes.mjs, changelog.js, backfill-pages.mjs
+    ├── changelog.d/                one CHANGELOG entry per PR
+    └── tests/                      automated browser tests (Playwright)
 ```
 
 See [`docs/architecture.en.md`](docs/architecture.en.md) for technical decisions and [`docs/api-isbn.en.md`](docs/api-isbn.en.md) for the ISBN APIs used by both versions.

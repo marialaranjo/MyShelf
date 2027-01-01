@@ -53,35 +53,10 @@ http {
         root  /usr/share/nginx/html;
         index index.html;
 
-        # Sem cabeçalhos CORS: a app e a API estão no mesmo domínio, por isso
-        # não são precisos — e assim não há nenhum domínio para editar aqui.
-
-        # ── Segurança básica ────────────────────────────────
-        add_header X-Content-Type-Options  "nosniff"                           always;
-        # FIX SEGURANÇA: SAMEORIGIN → DENY. A app não usa iframes próprios,
-        # por isso DENY é mais restritivo e correcto.
-        add_header X-Frame-Options         "DENY"                              always;
-        add_header Referrer-Policy         "strict-origin-when-cross-origin"   always;
-        # camera=(self): scanner de código de barras por câmara do telemóvel.
-        add_header Permissions-Policy      "camera=(self), microphone=(), geolocation=()" always;
-
-        # COOP: login usa redirect full-page (sem popup)
-        add_header Cross-Origin-Opener-Policy "same-origin" always;
-
-        # App privada (entrada por convite): nada deve aparecer em motores de busca,
-        # incluindo as estantes partilhadas em /c/<token>. O robots.txt diz aos
-        # robôs para não visitarem; este cabeçalho cobre os que o ignoram.
-        add_header X-Robots-Tag "noindex, nofollow" always;
-
-        # ── HSTS ────────────────────────────────────────────
-        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
-
-        # ── Content-Security-Policy ─────────────────────────
-        # O JS vive todo em app.js (ficheiro externo, sem handlers onclick/
-        # onsubmit/oninput inline — tudo via addEventListener + data-*), por
-        # isso script-src não precisa de 'unsafe-inline'.
-        # style-src mantém 'unsafe-inline' (inline styles usados pelo JS).
-        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://openlibrary.org; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'; upgrade-insecure-requests" always;
+        # ── Cabeçalhos de segurança (CSP, HSTS, …) ──────────
+        # A app e a API estão no mesmo domínio, por isso não há cabeçalhos CORS:
+        # nenhum outro site precisa de ler as respostas.
+        include /etc/nginx/cabecalhos.conf;
 
         # ── Só com sessão: o Nginx pergunta ao PocketBase (pb_hooks/sessao.pb.js)
         # antes de deixar passar um pedido para os atalhos externos.
@@ -172,6 +147,13 @@ http {
             proxy_set_header   Upgrade           $http_upgrade;
             proxy_set_header   Connection        "upgrade";
 
+            # O PocketBase responde «Access-Control-Allow-Origin: *»; aqui não serve a ninguém.
+            proxy_hide_header  Access-Control-Allow-Origin;
+            # Obsoleto, e os outros dois já vêm do cabecalhos.conf (evita repetidos).
+            proxy_hide_header  X-XSS-Protection;
+            proxy_hide_header  X-Content-Type-Options;
+            proxy_hide_header  X-Frame-Options;
+
             client_max_body_size 50M;
 
             proxy_connect_timeout 10s;
@@ -189,6 +171,12 @@ http {
             proxy_set_header   X-Real-IP         $remote_addr;
             proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
             proxy_set_header   X-Forwarded-Proto $scheme;
+            # O PocketBase responde «Access-Control-Allow-Origin: *»; aqui não serve a ninguém.
+            proxy_hide_header  Access-Control-Allow-Origin;
+            # Obsoleto, e os outros dois já vêm do cabecalhos.conf (evita repetidos).
+            proxy_hide_header  X-XSS-Protection;
+            proxy_hide_header  X-Content-Type-Options;
+            proxy_hide_header  X-Frame-Options;
         }
 
         # ── Frontend estático ────────────────────────────────
@@ -199,11 +187,11 @@ http {
             # sempre se há versão nova (ETag), para nunca misturar um index.html
             # novo com um app.js antigo depois de um deploy.
             location ~* \.(?:css|js)$ {
+                include /etc/nginx/cabecalhos.conf;
                 add_header Cache-Control "no-cache" always;
-                add_header X-Content-Type-Options "nosniff" always;
             }
             location ~* \.(?:png|jpg|jpeg|gif|webp|svg|ico|woff2?)$ {
-                expires 30d;
+                include /etc/nginx/cabecalhos.conf;
                 add_header Cache-Control "public, max-age=2592000, immutable";
             }
         }
@@ -211,8 +199,8 @@ http {
         # Health check para o docker-compose / Cloudflare
         location = /healthz {
             access_log off;
+            default_type text/plain;
             return 200 "ok\n";
-            add_header Content-Type text/plain;
         }
     }
 }

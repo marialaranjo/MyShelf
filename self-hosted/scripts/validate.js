@@ -16,6 +16,8 @@
  *     (procura exatamente src="/app.js").
  *  5. Não há chaves de API do Google no código (AIza…).
  *  6. O script das páginas decide bem nos casos conhecidos.
+ *  7. As leituras do PocketBase lêem todas as páginas, não só as primeiras 500.
+ *  8. No Nginx, cada bloco com um add_header próprio inclui os cabeçalhos de segurança.
  */
 const fs = require('fs');
 const path = require('path');
@@ -109,6 +111,42 @@ const casos = `
   if (mal.length) { console.error(JSON.stringify(mal)); process.exit(1); }`;
 try { execFileSync(process.execPath, ['--input-type=module', '-e', casos], { stdio: 'pipe' }); ok('6 casos certos'); }
 catch (e) { erro(`casos errados: ${(e.stderr || '').toString().trim()}`); }
+
+// 7) Leituras do PocketBase lêem todas as páginas (o servidor devolve no máximo 500 por pedido)
+console.log('7. Leituras do PocketBase com paginação');
+{
+  const src = fs.readFileSync(path.join(raiz, 'frontend/app.js'), 'utf8');
+  const i = src.indexOf('async getAll(col)');
+  const corpo = i < 0 ? '' : src.slice(i, src.indexOf('\n  },', i));
+  if (!corpo) erro('PB.getAll não encontrado no app.js');
+  else if (!/page=\$\{page\}/.test(corpo) || !/totalPages/.test(corpo)) erro('PB.getAll só lê a primeira página: a partir de 500 registos, os mais antigos desaparecem');
+  else ok('PB.getAll pede página a página até totalPages');
+}
+
+// 8) No Nginx, um add_header dentro de um bloco anula todos os que vêm de fora:
+// cada bloco que tenha um tem de incluir também o cabecalhos.conf.
+console.log('8. Cabeçalhos de segurança do Nginx');
+{
+  const conf = ler('nginx/nginx.conf.template').replace(/#.*$/gm, '').replace(/\$\{\w+\}/g, 'VAR');
+  const pilha = [{ nome: 'raiz', txt: '' }], sem = [];
+  let nServer = 0;
+  for (const p of conf.split(/([{};])/)) {
+    const topo = pilha[pilha.length - 1];
+    if (p === '{') { const nome = topo.txt.split(';').pop().trim(); pilha.push({ nome, txt: '' }); }
+    else if (p === '}') {
+      const b = pilha.pop();
+      const inclui = /include\s+\/etc\/nginx\/cabecalhos\.conf/.test(b.txt);
+      if (b.nome === 'server' && inclui) nServer++;
+      if (/\badd_header\s/.test(b.txt) && !inclui) sem.push(b.nome);
+      pilha[pilha.length - 1].txt += ';';
+    } else topo.txt += p;
+  }
+  if (sem.length) erro(`com add_header mas sem cabecalhos.conf: ${sem.join(', ')}`);
+  else if (!nServer) erro('o bloco server do nginx.conf.template não inclui o cabecalhos.conf');
+  else if (!/COPY nginx\/cabecalhos\.conf /.test(ler(df))) erro('o Dockerfile do nginx não copia o cabecalhos.conf');
+  else if (!['Content-Security-Policy', 'Strict-Transport-Security', 'X-Content-Type-Options', 'X-Frame-Options'].every((h) => ler('nginx/cabecalhos.conf').includes(`add_header ${h} `))) erro('falta um cabeçalho essencial no cabecalhos.conf');
+  else ok('todos os blocos com add_header incluem os cabeçalhos de segurança');
+}
 
 console.log(falhas ? `\n✗ ${falhas} problema(s)` : '\n✓ Tudo certo');
 process.exit(falhas ? 1 : 0);

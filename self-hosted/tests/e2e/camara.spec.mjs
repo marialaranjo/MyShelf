@@ -59,7 +59,9 @@ test('sem BarcodeDetector, «Ler com a câmara» lê o código que a câmara mos
     // câmara antes de o teste ver que ela abriu.
     const g = cv.getContext('2d'); window.__apontar = false;
     setInterval(() => { if (window.__apontar) g.drawImage(src, 0, 0); else { g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); } }, 50);
-    navigator.mediaDevices.getUserMedia = async () => cv.captureStream(20);
+    // No protótipo, e não em navigator.mediaDevices: o WebKit pode recriar esse objeto, e a
+    // troca perdia-se (a app pedia então a câmara a sério, que nos testes não existe).
+    MediaDevices.prototype.getUserMedia = async () => cv.captureStream(20);
     // O procScan vive no módulo do Adicionar: vigia-se a pesquisa que ele faz a seguir
     // (lookupISBN, global do app.js), sem ir à internet nem gravar nada.
     window.__lidos = []; window.lookupISBN = async isbn => { window.__lidos.push(isbn); return null; };

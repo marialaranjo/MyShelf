@@ -48,6 +48,9 @@ Podes usar só uma das duas, ou as duas — não são a mesma instalação, mas 
 | **Importar** | CSV do Goodreads e do Calibre, com revisão antes de gravar *(self-hosted)* |
 | **Resumo** | Calendário de capas (o livro que mais leste em cada dia), sequência de dias e desafio anual *(self-hosted)* |
 | **Ambientes** | Outono acolhedor, Biblioteca noturna (escuro), Gabinete e Sótão de chuva *(self-hosted)* |
+| **Etiquetas e arrumação** | Etiquetas, estante e prateleira de cada livro, com filtros e «Mover para…» *(self-hosted)* |
+| **Sem internet** | A app abre, mostra as capas e guarda as alterações para enviar quando houver rede *(self-hosted)* |
+| **Começar do zero** | Apagar todos os teus dados, com cópia descarregada antes *(self-hosted)* |
 | **Convites e administração** | Entrada só por convite e uma área de Administração para gerir pessoas e verificar os serviços *(self-hosted)* |
 
 ---

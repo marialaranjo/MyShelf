@@ -3,8 +3,12 @@
 // Módulo ES (PR 11 do plano, ecrã a ecrã). Usa do app.js, quando corre (nunca ao
 // carregar): STATE, DB, PB, AUTH, $, boardWrap, openModal, openSheet, closeModal,
 // askConfirm, showToast, afterSave, colorFor, currentView e unsavedChanges.
-import { escHtml, escAttr, safeUrl } from '../lib/html.js';
+import { escHtml, escAttr, html, safeUrl } from '../lib/html.js';
 import { registar } from '../lib/acoes.js';
+import { ESTADOS } from '../lib/estados.js';
+import { contarPessoas, pessoasHtml } from './pessoas.js';
+import { diaLocal, juntarSessoes, lerPagina } from '../lib/sessoes.js';
+import { guardarLocal, registarFalha } from '../lib/avisos.js';
 
 let loanTab = 'ativos';
 
@@ -108,23 +112,50 @@ function refreshLateBadge(){
     btn.setAttribute('aria-label',`Resumo, ${n} ${n===1?'empréstimo em atraso':'empréstimos em atraso'}`);
   });
 }
+// Um empréstimo são duas gravações: o livro («emprestado a…») e o registo do empréstimo.
+// Se o registo for recusado, o livro volta ao que estava: ou ficam as duas, ou nenhuma.
+// O aviso ao utilizador já foi dado por quem grava (notSaved, no app.js).
+async function emprestar(bookId,who,lentDate,dueDate){
+  const b=byId(bookId)||{}, antes={lent:!!b.lent,lentTo:b.lentTo||'',lentDate:b.lentDate||''};
+  try{ if(bookId) await DB.updateBook(bookId,{lent:true,lentTo:who,lentDate}); }
+  catch(e){ registarFalha('emprestar: livro',e); return false; }
+  try{ await DB.addLoan({book:bookId,who,lentDate,dueDate,returnedDate:'',returned:false}); return true; }
+  catch(e){ registarFalha('emprestar: registo',e); }
+  try{ if(bookId) await DB.updateBook(bookId,antes); }catch(e){ registarFalha('emprestar: repor o livro',e); }
+  return false;
+}
+// Primeiro fecha-se o registo e só depois se liberta o livro: se algo for recusado, o livro
+// continua «emprestado» e o botão «Devolver» serve para tentar outra vez.
+async function devolver(bookId,loanId){
+  const hoje=new Date().toISOString().slice(0,10), livre={lent:false,lentTo:'',lentDate:''};
+  try{
+    const registos=loanId?[]:(await DB.getLoans()).filter(l=>l.book===bookId);
+    const open=loanId?{id:loanId}:registos.find(l=>!l.returned);
+    if(open){ await DB.updateLoan(open.id,{returned:true,returnedDate:hoje}); if(bookId) await DB.updateBook(bookId,livre); return true; }
+    // Emprestado antes de haver registos: sem isto, a devolução apagava quem o levou.
+    const b=byId(bookId)||{}, antes={lent:!!b.lent,lentTo:b.lentTo||'',lentDate:b.lentDate||''};
+    await DB.updateBook(bookId,livre);
+    // Se uma tentativa anterior já fechou o registo, não se cria outro.
+    if(antes.lentTo&&!registos.some(l=>l.who===antes.lentTo&&(l.lentDate||'')===antes.lentDate)) try{ await DB.addLoan({book:bookId,who:antes.lentTo,lentDate:antes.lentDate,dueDate:'',returnedDate:hoje,returned:true}); }
+      catch(e){ await DB.updateBook(bookId,antes); throw e; }
+    return true;
+  }catch(e){ registarFalha('devolver',e); return false; }
+}
 async function returnLoan(loanId,bookId){
-  if(bookId) await DB.updateBook(bookId,{lent:false,lentTo:'',lentDate:''});
-  if(loanId) await DB.updateLoan(loanId,{returned:true,returnedDate:new Date().toISOString().slice(0,10)});
+  if(!await devolver(bookId,loanId)){ renderResumo(); return; }
   unsavedChanges=true; afterSave(); renderResumo(); showToast('Devolução registada');
 }
 async function reopenLoan(loanId,bookId){
   let who=''; const l=STATE.loans.find(x=>x.id===loanId); if(l) who=l.who||'';
   const today=new Date().toISOString().slice(0,10);
   const due=new Date(Date.now()+30*864e5).toISOString().slice(0,10);
-  if(bookId) await DB.updateBook(bookId,{lent:true,lentTo:who,lentDate:today});
-  try{ await DB.addLoan({book:bookId,who,lentDate:today,dueDate:due,returnedDate:'',returned:false}); }catch(_){}
+  if(!await emprestar(bookId,who,today,due)){ renderResumo(); return; }
   loanTab='ativos'; unsavedChanges=true; afterSave(); renderResumo(); showToast('Empréstimo reaberto');
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // RESUMO (Fase 4) — calendário de capas e desafio anual
-// O calendário lê as sessões do cronómetro (readingSessions). Em cada dia mostra
+// O calendário lê as sessões de leitura (STATE.sessions, ver lib/sessoes.js). Em cada dia mostra
 // o livro com mais tempo de leitura. O desafio conta os livros com finishedAt
 // no ano corrente; a meta é users.readingGoal (ou localStorage sem PocketBase).
 // ═══════════════════════════════════════════════════════════════════════════
@@ -132,67 +163,86 @@ const MESES_PT=['janeiro','fevereiro','março','abril','maio','junho','julho','a
 let calOffset=0;            // 0 = mês atual, -1 = mês anterior…
 let goalEditing=false;
 function calMove(n){ calOffset=Math.min(0,calOffset+n); renderResumo(); }
-function localDayKey(iso){ const d=new Date(iso); if(isNaN(d)) return ''; return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; }
+const sessoes=()=>juntarSessoes(STATE.books,STATE.sessions);
 function readingByDay(){
   // { 'AAAA-M-D': { book, secs } } — fica o livro com mais tempo nesse dia
   const map={};
-  STATE.books.forEach(b=>{
-    parseTags(b.readingSessions||'[]').filter(Boolean).forEach(sx=>{
-      const k=localDayKey(sx&&sx.date); if(!k) return;
-      const secs=parseInt(sx.duration||0)||0;
-      const acc=map[k]||(map[k]={best:null,bestSecs:-1,per:{}});
-      acc.per[b.id]=(acc.per[b.id]||0)+secs;
-      if(acc.per[b.id]>acc.bestSecs){ acc.best=b; acc.bestSecs=acc.per[b.id]; }
-    });
+  sessoes().forEach(sx=>{
+    const b=sx.livro, k=diaLocal(sx.date), secs=parseInt(sx.duration||0)||0;
+    const acc=map[k]||(map[k]={best:null,bestSecs:-1,per:{}});
+    acc.per[b.id]=(acc.per[b.id]||0)+secs;
+    if(acc.per[b.id]>acc.bestSecs){ acc.best=b; acc.bestSecs=acc.per[b.id]; }
   });
   return map;
 }
-// «Li hoje»: marca o dia de hoje para um livro em «A ler», sem cronómetro.
-// Fica uma sessão de 0 segundos com manual:true. Nunca há duas para o mesmo livro no mesmo dia.
-let liHojeOpen=false;
-function readToday(b){ const k=localDayKey(new Date().toISOString()); return parseTags(b.readingSessions||'[]').filter(Boolean).some(sx=>localDayKey(sx&&sx.date)===k); }
-async function liHoje(id){
-  const reading=STATE.books.filter(b=>b._shelf==='a-ler');
-  if(!id){
-    if(!reading.length){ showToast('Não tens nenhum livro em «A ler». Marca um livro como «A ler» e volta aqui.'); return; }
-    if(reading.length>1){ liHojeOpen=true; renderResumo(); setTimeout(()=>$('lihoje-book')?.focus(),0); return; }
-    id=reading[0].id;
-  }
-  const b=byId(id); if(!b) return;
-  liHojeOpen=false;
-  if(readToday(b)){ renderResumo(); showToast(`Já estava registado: hoje leste «${b.title||'este livro'}».`); return; }
-  const sessions=parseTags(b.readingSessions||'[]').filter(Boolean);
-  sessions.push({ date:new Date().toISOString(), duration:0, manual:true });
-  try{ await DB.updateBook(id,{ readingSessions:JSON.stringify(sessions) }); }catch(_){ return; }   // o aviso já foi mostrado
-  unsavedChanges=true; afterSave(); renderResumo();
-  showToast(`Registado: hoje leste «${b.title||'este livro'}».`);
-  setTimeout(()=>document.querySelector('.lihoje-btn')?.focus(),0);
+// «Li hoje»: marca o dia de hoje para um livro em «A ler», sem cronómetro. Fica uma sessão de
+// 0 segundos com manual:true; nunca há duas para o mesmo livro no mesmo dia. A página é opcional:
+// com um só livro, o dia fica logo marcado e a pergunta vem depois; com vários, vem com a escolha do livro.
+let liHojeAberto=null;      // null | { livros:true } | { id } (já marcado: falta só a página)
+const aLer=()=>STATE.books.filter(b=>b._shelf==='a-ler');
+const sessaoDeHoje=id=>{ const hoje=diaLocal(new Date()); const l=sessoes().filter(s=>s.livro.id===id&&diaLocal(s.date)===hoje); return l.find(s=>s.manual&&s.id)||l[0]; };
+function abrirLiHoje(o,foco){ liHojeAberto=o; renderResumo(); setTimeout(()=>document.querySelector(foco)?.focus(),0); }
+async function liHoje(){
+  const livros=aLer();
+  if(!livros.length){ showToast('Não tens nenhum livro em «A ler». Marca um livro como «A ler» e volta aqui.'); return; }
+  if(livros.length>1) return abrirLiHoje({livros:true},'.lihoje-form');
+  const b=livros[0], ja=!!sessaoDeHoje(b.id);
+  if(!ja&&!await registarHoje(b,0)) return;
+  showToast(ja?`Já estava registado: hoje leste «${b.title||'este livro'}».`:`Registado: hoje leste «${b.title||'este livro'}».`);
+  abrirLiHoje({id:b.id},'#lihoje-feito');
+}
+// Devolve false se não ficou gravado (o aviso já foi mostrado).
+async function registarHoje(b,pagina){
+  const s=sessaoDeHoje(b.id);
+  try{
+    if(!s) await DB.addSession({ book:b.id, date:new Date().toISOString(), duration:0, pagesStart:b.pagesRead||0, pagesEnd:pagina, manual:true });
+    else if(pagina&&s.manual&&s.id) await DB.updateSession(s.id,{ pagesEnd:pagina });
+    if(pagina) await DB.updateBook(b.id,{ pagesRead:pagina, ...(b.pages&&pagina>=b.pages?{status:'lido'}:{}) });
+  }catch(e){ registarFalha('Li hoje',e); return false; }
+  unsavedChanges=true; afterSave(); return true;
+}
+async function liHojeConfirm(){
+  const b=byId(liHojeAberto&&liHojeAberto.id||$('lihoje-book')?.value), campo=$('lihoje-pag'); if(!b||!campo) return;
+  const {pagina,erro}=campo.validity.badInput?lerPagina('?'):lerPagina(campo.value,b.pages);
+  $('lihoje-erro').textContent=erro||''; campo.setAttribute('aria-invalid',String(!!erro));
+  if(erro){ campo.focus(); return; }
+  const ja=!!sessaoDeHoje(b.id), nome=b.title||'este livro';
+  if((pagina||!ja)&&!await registarHoje(b,pagina)) return;
+  abrirLiHoje(null,'.lihoje-btn');
+  if(pagina&&b.pages&&pagina>=b.pages) showToast('Livro terminado. Fica marcado como lido.');
+  else if(pagina) showToast(`Registado: «${nome}», página ${pagina}.`);
+  else showToast(`${ja?'Já estava registado':'Registado'}: hoje leste «${nome}».`);
 }
 function liHojeHtml(map){
   if(calOffset!==0) return '';
-  const reading=STATE.books.filter(b=>b._shelf==='a-ler');
-  if(liHojeOpen&&reading.length>1){
-    return `<div class="lihoje lihoje-form"><label for="lihoje-book">Que livro leste hoje?</label>
-      <select id="lihoje-book">${reading.map(b=>`<option value="${b.id}">${escHtml(b.title||'Sem título')}${readToday(b)?' (já registado hoje)':''}</option>`).join('')}</select>
-      <div class="lihoje-actions"><button type="button" class="lihoje-btn" data-action="liHojeConfirm">Registar</button>
-      <button type="button" class="lihoje-cancel" data-action="liHojeCancel">Cancelar</button></div></div>`;
+  const livros=aLer(), feito=liHojeAberto&&liHojeAberto.id&&sessaoDeHoje(liHojeAberto.id)&&byId(liHojeAberto.id);
+  if(feito||(liHojeAberto&&liHojeAberto.livros&&livros.length>1)){
+    return html`<div class="lihoje lihoje-form" role="group" aria-label="Li hoje" tabindex="-1">${feito
+      ? html`<p id="lihoje-feito" tabindex="-1">Hoje leste <strong>${feito.title||'este livro'}</strong>. Já está marcado.</p>`
+      : html`<label for="lihoje-book">Que livro leste hoje?</label>
+        <select id="lihoje-book">${livros.map(b=>html`<option value="${b.id}">${b.title||'Sem título'}${sessaoDeHoje(b.id)?' (já registado hoje)':''}</option>`)}</select>`}
+      <label for="lihoje-pag">Em que página ficaste? <span class="lihoje-hint">(opcional)</span></label>
+      <input id="lihoje-pag" type="number" inputmode="numeric" min="1" step="1" autocomplete="off" aria-describedby="lihoje-erro" data-enter="liHojeConfirm">
+      <p id="lihoje-erro" class="lihoje-erro" role="alert"></p>
+      <div class="lihoje-actions"><button type="button" class="lihoje-btn" data-action="liHojeConfirm">${feito?'Guardar página':'Registar'}</button>
+      <button type="button" class="lihoje-cancel" data-action="liHojeCancel">${feito?'Agora não':'Cancelar'}</button></div></div>`;
   }
-  const hoje=map[localDayKey(new Date().toISOString())];
+  const hoje=map[diaLocal(new Date())];
   return `<div class="lihoje"><button type="button" class="lihoje-btn" data-action="liHoje">Li hoje</button>
-    <span class="lihoje-hint">${hoje?'Hoje já está marcado. Podes juntar outro livro.':'Marca o dia de hoje sem usar o cronómetro.'}</span></div>`;
+    <span class="lihoje-hint">${hoje?'Hoje já está marcado. Podes juntar outro livro ou a página.':'Marca o dia de hoje sem usar o cronómetro.'}</span></div>`;
 }
 function readingStreak(map){
   let n=0; const d=new Date();
-  if(!map[localDayKey(d.toISOString())]) d.setDate(d.getDate()-1);   // hoje ainda pode vir a ler
-  while(map[localDayKey(d.toISOString())]){ n++; d.setDate(d.getDate()-1); }
+  if(!map[diaLocal(d)]) d.setDate(d.getDate()-1);   // hoje ainda pode vir a ler
+  while(map[diaLocal(d)]){ n++; d.setDate(d.getDate()-1); }
   return n;
 }
 function readingTimeOfDay(){
   const c={manhã:0,tarde:0,noite:0}; let tot=0;
-  STATE.books.forEach(b=>parseTags(b.readingSessions||'[]').filter(Boolean).forEach(sx=>{
-    const d=new Date(sx&&sx.date); if(isNaN(d)) return; const h=d.getHours();
+  sessoes().forEach(sx=>{
+    const h=new Date(sx.date).getHours();
     c[h>=6&&h<13?'manhã':h>=13&&h<19?'tarde':'noite']++; tot++;
-  }));
+  });
   if(tot<5) return '';
   const [k]=Object.entries(c).sort((a,b)=>b[1]-a[1])[0];
   return {manhã:'Lês sobretudo de manhã',tarde:'Lês sobretudo à tarde',noite:'Lês sobretudo à noite'}[k];
@@ -205,14 +255,15 @@ function getGoal(){
 function editGoal(){ goalEditing=true; renderResumo(); setTimeout(()=>$('goal-input')?.focus(),0); }
 async function saveGoal(){
   const v=Math.max(0,Math.min(1000,parseInt($('goal-input')?.value||0)||0));
-  try{ localStorage.setItem('readingGoal',String(v)); }catch{}
   const u=AUTH.user;
   if(usePocketBase&&u&&u.id){
     try{
       const r=await fetch(`${PB_URL}/api/collections/users/records/${u.id}`,{method:'PATCH',headers:{'Content-Type':'application/json',...AUTH.authHeader()},body:JSON.stringify({readingGoal:v}),signal:AbortSignal.timeout(8000)});
-      if(r.ok) AUTH.user=Object.assign({},u,{readingGoal:v});
-    }catch(_){ /* fica guardado neste browser; tenta de novo na próxima vez */ }
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      AUTH.user=Object.assign({},u,{readingGoal:v});
+    }catch(e){ registarFalha('meta de leitura',e); showToast('A meta não foi guardada: o servidor não a recebeu. Tenta outra vez.'); return; }
   }
+  if(!guardarLocal('readingGoal',String(v))&&!(usePocketBase&&u&&u.id)){ showToast('A meta não foi guardada: este browser não deixa guardar dados'); return; }
   goalEditing=false; renderResumo(); showToast(v?`Meta de ${v} livros guardada`:'Meta removida');
 }
 function calendarNoteHtml(map){
@@ -273,9 +324,8 @@ function goalNoteHtml(map){
 function renderResumo(){
   currentView='stats';
   const B=STATE.books;
+  const bars=ESTADOS.map(s=>[s.plural,B.filter(b=>b._shelf===s.chave).length,'bar-'+s.cor]);
   const lidos=B.filter(b=>b._shelf==='lido').length;
-  const aLer=B.filter(b=>b._shelf==='a-ler').length;
-  const paraLer=B.filter(b=>b._shelf==='para-ler').length;
   const total=B.length;
   const pags=B.reduce((s,b)=>s+(b._shelf==='lido'?(b.pages||0):(b.pagesRead||0)),0);
   const rated=B.filter(b=>b.rating>0);
@@ -283,8 +333,7 @@ function renderResumo(){
   const byA={}; B.forEach(b=>{ if(b.author) byA[b.author]=(byA[b.author]||0)+1; });
   const topA=Object.entries(byA).sort((a,b)=>b[1]-a[1]).slice(0,5);
   const dist=[0,0,0,0,0]; rated.forEach(b=>dist[5-b.rating]++);
-  const maxBar=Math.max(lidos,aLer,paraLer,1), maxRt=Math.max(1,...dist);
-  const bars=[['Lidos',lidos,'bar-lido'],['A ler',aLer,'bar-lendo'],['Para ler',paraLer,'bar-para']];
+  const maxBar=Math.max(1,...bars.map(x=>x[1])), maxRt=Math.max(1,...dist);
   const dayMap=readingByDay();
   // Duas pilhas: no computador largo ficam lado a lado; no resto, os papéis seguem uns atrás dos outros.
   const statsNotes=`<div class="pin-stack">${calendarNoteHtml(dayMap)}${goalNoteHtml(dayMap)}</div><div class="pin-stack">`+`
@@ -307,12 +356,14 @@ function renderResumo(){
   const activeLoans=allLoans.filter(l=>l.state!=='back');
   const backLoans=allLoans.filter(l=>l.state==='back');
   const shown=loanTab==='devolvidos'?backLoans:activeLoans;
-  const loanCards=shown.length?shown.map(loanCardHtml).join('')
+  const nPessoas=contarPessoas();
+  const loanCards=loanTab==='pessoas'?pessoasHtml():shown.length?shown.map(loanCardHtml).join('')
     :`<div class="board-empty">${loanTab==='devolvidos'?'Ainda não devolveste nenhum livro.':'Sem livros emprestados de momento.'}</div>`;
-  const loanToggle=`<div class="loan-subnav"><div class="seg" role="tablist">
-    <button role="tab" aria-selected="${loanTab==='ativos'}" data-action="setLoanTab" data-arg="ativos">Ativos <span class="num">${activeLoans.length}</span></button>
-    <button role="tab" aria-selected="${loanTab==='devolvidos'}" data-action="setLoanTab" data-arg="devolvidos">Devolvidos <span class="num">${backLoans.length}</span></button>
+  const separadores=[['ativos','Ativos',activeLoans.length],['devolvidos','Devolvidos',backLoans.length],['pessoas','Pessoas',nPessoas]];
+  const loanToggle=html`<div class="loan-subnav"><div class="seg" role="tablist">
+    ${separadores.map(([id,nome,n])=>html`<button role="tab" aria-selected="${loanTab===id}" data-action="setLoanTab" data-arg="${id}">${nome} <span class="num">${n}</span></button>`)}
   </div></div>`;
+  const loanCount=loanTab==='pessoas'?nPessoas+(nPessoas===1?' pessoa':' pessoas'):shown.length+(shown.length===1?' livro':' livros');
   const loansBlock=loanToggle+`<div class="board"><div class="loan-grid">${loanCards}</div></div>`;
 
   $('main').innerHTML=`
@@ -323,7 +374,7 @@ function renderResumo(){
       <div class="split-board">
         <div class="split-col"><div class="split-col-head"><div class="split-col-title">Estatísticas</div><div class="split-col-count">${total} livros</div></div>
           <div class="board"><div class="pin-board">${statsNotes}</div></div></div></div>
-        <div class="split-col"><div class="split-col-head"><div class="split-col-title">Fora de casa</div><div class="split-col-count">${shown.length} ${shown.length===1?'livro':'livros'}</div></div>
+        <div class="split-col"><div class="split-col-head"><div class="split-col-title">Fora de casa</div><div class="split-col-count">${loanCount}</div></div>
           ${loansBlock}</div>
       </div></section>`;
 }
@@ -371,8 +422,8 @@ registar({
   calPrev: () => calMove(-1),
   calNext: () => calMove(1),
   liHoje: () => liHoje(),
-  liHojeConfirm: () => liHoje($('lihoje-book')?.value),
-  liHojeCancel: () => { liHojeOpen=false; renderResumo(); setTimeout(()=>document.querySelector('.lihoje-btn')?.focus(),0); },
+  liHojeConfirm: () => liHojeConfirm(),
+  liHojeCancel: () => abrirLiHoje(null,'.lihoje-btn'),
   editGoal: () => editGoal(),
   saveGoal: () => saveGoal(),
   reopenLoan: ({ id, id2 }) => reopenLoan(id, id2),
@@ -381,4 +432,4 @@ registar({
   'submit:saveGoal': ({ e }) => { e.preventDefault(); return saveGoal(); },
 });
 // Chamadas pelo app.js (navegação e gravações) e pelos testes.
-Object.assign(window, { renderResumo, refreshLateBadge, setLoanTab });
+Object.assign(window, { emprestar, devolver, renderResumo, refreshLateBadge, setLoanTab });

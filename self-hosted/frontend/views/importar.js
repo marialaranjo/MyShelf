@@ -8,14 +8,18 @@ import { escHtml } from '../lib/html.js';
 import { parseCsv, isbnNorm } from '../lib/livros.js';
 import { compactName, normTitle, titleSimilar } from '../lib/texto.js';
 import { registar } from '../lib/acoes.js';
+import { estadoDaChave, estadoAvanca, statusDoGoodreads } from '../lib/estados.js';
+import { separarLocal } from '../lib/local.js';
+import { limparEtiquetas } from '../lib/etiquetas.js';
+import { NOMES_CAMPOS } from '../lib/importacoes.js';
+import { iniciarImportacao, importacoesRecentes } from './anular-importacao.js';
 
 function exportCSV(){
   const B=STATE.books;
-  const cols=['Título','Autor','Estado','Avaliação','Páginas','Páginas lidas','Editora','ISBN','Língua','Biblioteca','Adicionado'];
-  const label=b=>b._shelf==='a-ler'?'A ler':b._shelf==='lido'?'Lido':'Para ler';
+  const cols=['Título','Autor','Estado','Avaliação','Páginas','Páginas lidas','Editora','ISBN','Língua','Biblioteca','Adicionado','Etiquetas','Estante','Prateleira'];
   const libName=id=>(STATE.libs.find(l=>l.id===id)||{}).name||'';
   const esc=v=>{ const s=String(v==null?'':v); return /[",\n;]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s; };
-  const rows=B.map(b=>[b.title,b.author,label(b),b.rating||'',b.pages||'',b.pagesRead||'',b.publisher||'',b.isbn||'',b.lang||'',libName(b.library),b.dateAdded||''].map(esc).join(','));
+  const rows=B.map(b=>[b.title,b.author,estadoDaChave(b._shelf).nome,b.rating||'',b.pages||'',b.pagesRead||'',b.publisher||'',b.isbn||'',b.lang||'',libName(b.library),b.dateAdded||'',limparEtiquetas(b.tags).join(', '),separarLocal(b.location).estante,separarLocal(b.location).prateleira].map(esc).join(','));
   const csv='\uFEFF'+cols.join(',')+'\n'+rows.join('\n');
   const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='a-minha-estante-'+new Date().toISOString().slice(0,10)+'.csv';
@@ -23,8 +27,8 @@ function exportCSV(){
   showToast('Estante exportada — '+B.length+' livros (CSV)');
 }
 async function saveJSON(){
-  const [books,libs,wish]=await Promise.all([DB.getBooks(),DB.getLibs(),DB.getWish()]);
-  const data={version:3,exported:new Date().toISOString(),books,libs,wish};
+  const [books,libs,wish,sessions]=await Promise.all([DB.getBooks(),DB.getLibs(),DB.getWish(),DB.getSessions()]);
+  const data={version:3,exported:new Date().toISOString(),books,libs,wish,sessions};
   const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='biblioteca_'+new Date().toISOString().slice(0,10)+'.json';
   a.click(); unsavedChanges=false; showToast('Cópia de segurança guardada');
@@ -40,6 +44,7 @@ async function handleJSONLoad(file){
     localStorage.setItem('books',JSON.stringify(data.books||[]));
     localStorage.setItem('libs',JSON.stringify(data.libs||[]));
     localStorage.setItem('wish',JSON.stringify(data.wish||[]));
+    localStorage.setItem('sessions',JSON.stringify(data.sessions||[]));
     unsavedChanges=false; await refresh(); showToast('Dados restaurados');
   }catch(e){ showToast('Erro ao carregar: '+e.message); }
 }
@@ -47,6 +52,7 @@ function openImport(){
   const libOpts=STATE.libs.map(l=>`<option value="${l.id}">${escHtml((l.icon?l.icon+' ':'')+l.name)}</option>`).join('');
   openPanel(`
     <div class="edit-head">Importar livros</div>
+    ${importacoesRecentes()}
     <label class="scan-label" for="batch-isbns">Um ISBN por linha</label>
     <textarea id="batch-isbns" rows="6" placeholder="9789720040312&#10;9789722528237&#10;…" style="font-family:ui-monospace,monospace;font-size:.889rem;width:100%"></textarea>
     <label class="scan-label" for="batch-lib" style="margin-top:12px">Biblioteca de destino</label>
@@ -74,34 +80,33 @@ async function runImport(){
   const libId=($('batch-lib')||{}).value||'';
   const prog=$('batch-progress'), bar=$('batch-bar'), status=$('batch-status');
   if(prog) prog.style.display='block';
-  let ok=0,err=0;
+  const imp=iniciarImportacao('Lista de ISBNs'); let ok=0,err=0;
   for(let i=0;i<isbns.length;i++){
     try{ const data=await lookupISBN(isbns[i]);
-      if(data){ await DB.addBook({...data,library:libId,status:'nao-lido',added:new Date().toISOString()}); ok++; } else err++;
+      if(data){ await imp.livro({...data,library:libId,status:'nao-lido',added:new Date().toISOString()}); ok++; } else err++;
     }catch{ err++; }
     if(bar) bar.style.width=Math.round((i+1)/isbns.length*100)+'%';
     if(status) status.textContent=`${i+1}/${isbns.length} — OK: ${ok} · Erros: ${err}`;
     await new Promise(r=>setTimeout(r,300));
   }
-  unsavedChanges=true; await loadAll(); closeModal(); showToast(`Importados: ${ok} · Erros: ${err}`);
+  unsavedChanges=true; await loadAll(); closeModal(); showToast(`Importados: ${ok} · Erros: ${err}${imp.fim()}`);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // IMPORTAR DO GOODREADS OU DO CALIBRE (CSV) — mostra o plano e só grava depois
 // de confirmares. Nunca apaga nada e, nos livros que já tens, só acrescenta o
-// que falta (o estado só avança: para ler → a ler → lido).
+// que falta (o estado só avança: ver estadoAvanca, em lib/estados.js).
 // ═══════════════════════════════════════════════════════════════════════════
 // parseCsv e isbnNorm vêm de lib/livros.js; compactName, normTitle e titleSimilar de lib/texto.js.
 const extData=s=>{ const m=String(s||'').match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/); return m?new Date(`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}T12:00:00`).toISOString():''; };
 const extAno=s=>(String(s||'').match(/\b(1[5-9]|20)\d{2}\b/)||[''])[0];
 function extFromGoodreads(rows){
-  const st={'read':'lido','currently-reading':'a-ler','to-read':'quero'};
   return rows.map(r=>({
     title:r['Title']||'', author:r['Author']||'',
     isbn:isbnNorm(r['ISBN13'])||isbnNorm(r['ISBN']), publisher:r['Publisher']||'',
     year:extAno(r['Year Published']||r['Original Publication Year']),
     pages:parseInt(r['Number of Pages'],10)||0, rating:Math.min(5,parseInt(r['My Rating'],10)||0),
-    status:st[r['Exclusive Shelf']]||'nao-lido', finishedAt:extData(r['Date Read']), added:extData(r['Date Added']),
+    status:statusDoGoodreads(r['Exclusive Shelf']), finishedAt:extData(r['Date Read']), added:extData(r['Date Added']),
   })).filter(x=>x.title);
 }
 function extFromCalibre(rows){
@@ -121,11 +126,9 @@ function extMesmoLivro(a,b){
   const sa=extApelido(a.author), sb=extApelido(b.author);
   return sa&&sb ? sa===sb : normTitle(a.title)===normTitle(b.title);
 }
-const EXT_RANK={'nao-lido':0,'a-ler':1,'lido':2};
 function extMudancas(b,x){
   const m={};
-  const atual=b.status==='lido'||b.status==='a-ler'?b.status:'nao-lido';
-  if(x.status!=='quero'&&(EXT_RANK[x.status]||0)>(EXT_RANK[atual]||0)) m.status=x.status;
+  if(estadoAvanca(b.status,x.status)) m.status=x.status;
   if(!(+b.rating>0)&&x.rating>0) m.rating=x.rating;
   if(!b.finishedAt&&(m.status||b.status)==='lido'){
     if(x.finishedAt) m.finishedAt=x.finishedAt;
@@ -160,7 +163,7 @@ async function handleExtCsv(file){
 function renderExtReview(){
   const body=$('ext-body'); if(!body||!EXT) return;
   const E=EXT, n=k=>E[k].length;
-  const lista=arr=>`<details class="ext-det"><summary>Ver a lista</summary><ul>${arr.slice(0,60).map(({x,m})=>`<li>${escHtml(x.title)}${x.author?` — ${escHtml(x.author)}`:''}${m?` <span class="ext-m">(${Object.keys(m).map(k=>({status:'estado',rating:'avaliação',finishedAt:'data de leitura',pagesTotal:'páginas',isbn:'ISBN',publisher:'editora',year:'ano'}[k])).join(', ')})</span>`:''}</li>`).join('')}${arr.length>60?`<li>… e mais ${arr.length-60}</li>`:''}</ul></details>`;
+  const lista=arr=>`<details class="ext-det"><summary>Ver a lista</summary><ul>${arr.slice(0,60).map(({x,m})=>`<li>${escHtml(x.title)}${x.author?` — ${escHtml(x.author)}`:''}${m?` <span class="ext-m">(${Object.keys(m).map(k=>NOMES_CAMPOS[k]).join(', ')})</span>`:''}</li>`).join('')}${arr.length>60?`<li>… e mais ${arr.length-60}</li>`:''}</ul></details>`;
   const libOpts=STATE.libs.map(l=>`<option value="${l.id}">${escHtml((l.icon?l.icon+' ':'')+l.name)}</option>`).join('');
   body.innerHTML=`<p class="split-progress" role="status">Ficheiro do <strong>${E.fonte}</strong>: ${n('novos')+n('atualizar')+n('iguais')+n('querer')+n('jaDesejo')} livros.</p>
     <div class="ext-plan">
@@ -184,11 +187,11 @@ async function applyExtImport(){
   const novoLivro=(x,status)=>({ title:x.title, author:x.author, isbn:x.isbn, publisher:x.publisher, year:x.year,
     ...(x.pages?{pagesTotal:x.pages}:{}), ...(x.rating?{rating:x.rating}:{}), ...(status==='lido'&&x.finishedAt?{finishedAt:x.finishedAt}:{}),
     status, library:lib, added:x.added||agora });
-  const tarefas=[];
-  if(chk('ext-novos')) E.novos.forEach(({x})=>tarefas.push(()=>DB.addBook(novoLivro(x,x.status))));
-  if(chk('ext-atualizar')) E.atualizar.forEach(({b,m})=>tarefas.push(()=>DB.updateBook(b.id,m)));
-  if(querer==='wish') E.querer.forEach(({x})=>tarefas.push(()=>DB.addWish({title:x.title,author:x.author,isbn:x.isbn,status:'desejado',added:x.added||agora})));
-  if(querer==='estante') E.querer.forEach(({x})=>tarefas.push(()=>DB.addBook(novoLivro(x,'nao-lido'))));
+  const tarefas=[], imp=iniciarImportacao(E.fonte);
+  if(chk('ext-novos')) E.novos.forEach(({x})=>tarefas.push(()=>imp.livro(novoLivro(x,x.status))));
+  if(chk('ext-atualizar')) E.atualizar.forEach(({b,m})=>tarefas.push(()=>imp.completar(b.id,m)));
+  if(querer==='wish') E.querer.forEach(({x})=>tarefas.push(()=>imp.desejo({title:x.title,author:x.author,isbn:x.isbn,status:'desejado',added:x.added||agora})));
+  if(querer==='estante') E.querer.forEach(({x})=>tarefas.push(()=>imp.livro(novoLivro(x,'nao-lido'))));
   if(!tarefas.length){ EXT.busy=false; showToast('Não escolheste nada para importar.'); return; }
   const btn=$('ext-go'); let ok=0, falhas=0;
   for(const t of tarefas){
@@ -196,7 +199,7 @@ async function applyExtImport(){
     if(btn){ btn.disabled=true; btn.textContent=`A importar… ${ok+falhas} de ${tarefas.length}`; }
   }
   EXT=null; unsavedChanges=true; await loadAll(); closeModal(); if(currentView==='catalogo') buildShelves();
-  showToast(falhas?`${ok} feitos, ${falhas} falharam`:`Importação feita: ${ok} ${ok===1?'alteração':'alterações'}`);
+  showToast((falhas?`${ok} feitos, ${falhas} falharam`:`Importação feita: ${ok} ${ok===1?'alteração':'alterações'}`)+imp.fim());
 }
 
 registar({

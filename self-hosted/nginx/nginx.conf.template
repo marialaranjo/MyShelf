@@ -46,6 +46,14 @@ http {
     limit_req_zone    $binary_remote_addr zone=atalhos:10m rate=120r/m;
     limit_req_status  429;
 
+    # CSP, connect-src (ver cabecalhos.conf). A página só fala com a Open Library. O service
+    # worker precisa de mais: é ele que pede as capas, de qualquer site https, para as guardar
+    # para quando não há rede, e o browser aplica-lhe os cabeçalhos do próprio sw.js.
+    map $uri $csp_ligar {
+        default  https://openlibrary.org;
+        /sw.js   https:;
+    }
+
     server {
         listen      80 default_server;
         server_name _;

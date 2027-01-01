@@ -48,6 +48,9 @@ You can use just one, or both — they're not the same installation, but they sh
 | **Import** | Goodreads and Calibre CSV, reviewed before saving *(self-hosted)* |
 | **Summary** | Cover calendar (the book you read most each day), reading streak and yearly challenge *(self-hosted)* |
 | **Moods** | Cosy autumn, Night library (dark), Study and Rainy attic *(self-hosted)* |
+| **Tags and placement** | Tags, bookcase and shelf for each book, with filters and “Move to…” *(self-hosted)* |
+| **Offline** | The app opens, shows covers and queues changes until you are back online *(self-hosted)* |
+| **Start over** | Delete all your data, with a copy downloaded first *(self-hosted)* |
 | **Invites and admin** | Invite-only sign-in and an Admin area to manage people and check services *(self-hosted)* |
 
 ---

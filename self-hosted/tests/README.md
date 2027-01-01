@@ -12,8 +12,7 @@ Abrem a app num browser a sério e fazem o que uma pessoa faria. Correm sozinhos
 - apagar vários desejos de uma vez;
 - procurar duplicados na Wishlist (junta os repetidos sem perder o link nem as notas, e assinala os que já estão na estante);
 - importar do Goodreads, e não duplicar ao importar outra vez;
-- «Completar páginas» a partir da PORBASE;
-- «Li hoje» só conta uma vez por dia.
+- «Completar páginas» a partir da PORBASE.
 
 **Com servidor** (`e2e/servidor.spec.mjs`, PocketBase descartável):
 - com 1200 desejos, aparecem todos e nenhum repetido (o limite de 500 por pedido);
@@ -42,6 +41,65 @@ Abrem a app num browser a sério e fazem o que uma pessoa faria. Correm sozinhos
 - o leitor alojado na app lê um código EAN-13 desenhado, também um pouco torto, e não falha numa imagem sem código;
 - «Ler com a câmara» abre, lê o código que a «câmara» mostra (um canvas a fazer de vídeo) e fecha sozinho.
 
+**Estante e prateleira** (`e2e/localizacao.spec.mjs`):
+- escrevem-se ao editar e ao adicionar à mão, e aparecem na ficha, na Lista e no CSV;
+- a pesquisa e o filtro «Onde está» encontram os livros; a mesma estante em duas coleções não se mistura;
+- «Mover para…» muda vários livros de uma vez, e os que o servidor recusa continuam selecionados;
+- com servidor, ficam gravadas e não saem no link público.
+
+**Sessões de leitura** (`e2e/sessoes-leitura.spec.mjs`):
+- «Li hoje» marca o dia uma só vez por livro; a página é opcional, atualiza o progresso e, na última, dá o livro como lido;
+- o histórico que só está dentro do livro continua no calendário;
+- com servidor, o cronómetro grava um registo por sessão; se o servidor recusar, a sessão continua aberta; sem rede, fica por enviar;
+- **migração:** numa base com histórico antigo, copia as sessões sem mexer nos livros, e corrê-la outra vez não as repete.
+
+**Etiquetas** (`e2e/etiquetas.spec.mjs`):
+- escrevem-se ao editar e ao adicionar à mão, ou com um toque nas já usadas, e aparecem na ficha, na Lista e no CSV;
+- a pesquisa, o filtro «Etiqueta» e o toque numa etiqueta da ficha encontram os livros de todas as coleções;
+- «Etiquetar…» junta e tira etiquetas em vários livros sem perder as outras, e os que o servidor recusa continuam selecionados;
+- com servidor, ficam gravadas e não saem no link público;
+- texto malicioso numa etiqueta aparece como texto.
+
+**Estado «Desisti»** (`e2e/desisti.spec.mjs`):
+- marca-se ao editar ou em vários livros de uma vez, tem filtro próprio, e a ficha diz em que página ficou;
+- no Resumo conta à parte: só soma as páginas lidas e não entra no desafio anual;
+- importar do Goodreads traz os «did not finish» e nunca desfaz um «Desisti» nem um «Lido»;
+- sai no CSV e, com servidor, fica gravado e aparece no link público.
+
+**Anular uma importação** (`e2e/anular-importacao.spec.mjs`):
+- os livros e desejos novos saem, e os livros que já existiam voltam ao que eram, também depois de fechar e voltar a abrir a app;
+- o que se mudou depois (também noutro aparelho, ou um livro que se emprestou) dá aviso e, por omissão, fica;
+- vale para o Goodreads, o Calibre, a lista de ISBNs e a lista colada na Wishlist, e para uma importação feita sem rede;
+- se alguma coisa falhar, a app avisa e pode-se tentar outra vez.
+
+**Começar do zero** (`e2e/comecar-do-zero.spec.mjs`):
+- apaga tudo o que é da conta no servidor e no aparelho, e nada do que é das outras pessoas;
+- só avança depois de se escrever APAGAR, e descarrega antes um ficheiro com tudo;
+- o que estava por enviar não volta, e pode-se manter as coleções;
+- se a rede falhar a meio, a app diz que ficou a meio e deixa acabar; sem rede, não começa.
+
+**Empréstimos por pessoa** (`e2e/emprestimos-pessoas.spec.mjs`):
+- o separador «Pessoas» do Resumo junta tudo o que cada pessoa levou, e diz o que está por devolver e em atraso;
+- ao emprestar, a app sugere os nomes já usados e escreve-os sempre da mesma maneira;
+- devolver um livro emprestado antes de haver registos guarda quem o levou; se o servidor recusar, nada muda.
+
+**Wishlist em lista** (`e2e/wishlist-lista.spec.mjs`):
+- a vista escolhida fica lembrada, e os filtros por prioridade e autor contam bem e juntam-se;
+- a seleção só apanha o que está à vista, e mudar um filtro limpa-a;
+- «Comprei» deixa a lista onde está; editar e apagar fazem-se a partir da linha.
+
+**Sem ligação** (`e2e/sem-ligacao.spec.mjs`):
+- a faixa e o painel «Por enviar» mostram o que está à espera, uma linha por livro, e deixam descartar;
+- o que o servidor recusa fica à vista no painel, e pode-se tentar outra vez;
+- um livro criado sem rede, e emprestado antes de ser enviado, chega ao servidor uma só vez e com o empréstimo certo;
+- com a sessão fora de prazo, nada se envia nem se apaga antes de entrar outra vez;
+- com o service worker ligado (só no Chromium), a app abre sem rede, com os livros e as capas, também as que ainda não tinham aparecido no ecrã.
+
+**Falhas** (`e2e/falhas.spec.mjs`):
+- um empréstimo, uma devolução, um desejo ou a meta recusados pelo servidor dão aviso e não deixam nada a meio;
+- se as fontes de livros não respondem, a app di-lo e volta a procurar mais tarde (não guarda «não existe»);
+- se o leitor Bluetooth se desliga, o ecrã mostra-o e a porta fica livre.
+
 Ecrã novo na app? Acrescenta-o a `e2e/estados.mjs` e passa a ser verificado. Passa também a ser verificado pela acessibilidade e pela segurança.
 
 Cada teste corre em três aparelhos: computador e telemóvel Android (Chromium) e iPhone (WebKit, o motor do Safari). Nenhum teste fala com a internet: a Open Library, a PORBASE e o Google são simulados.
@@ -66,4 +124,4 @@ Na primeira corrida, `servidor/arrancar.mjs` descarrega o PocketBase da mesma ve
 
 ## Quando um teste falha no GitHub
 
-O workflow guarda o relatório como artefacto **relatorio-playwright**: tem uma imagem do ecrã e o *trace* de cada teste que falhou (abre com `npx playwright show-trace`).
+O workflow guarda o relatório como artefacto **relatorio-playwright-** seguido do nome do aparelho: tem uma imagem do ecrã e o *trace* de cada teste que falhou (abre com `npx playwright show-trace`).

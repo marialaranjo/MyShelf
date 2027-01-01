@@ -1,14 +1,17 @@
 // ADMINISTRAÇÃO (Fase 5) — só para quem está na coleção "admins".
 // Mesmo que alguém force esta vista, a PocketBase recusa: as regras das
 // coleções invites/users/admins é que protegem os dados, não o frontend.
-// Cópias de segurança e registos ficam no painel /_/ (precisam de superutilizador).
+// Cópias de segurança e registos ficam no painel /_/ (precisam de superutilizador);
+// daqui só se vê a data da última cópia (pb_hooks/copias.pb.js).
 // Módulo ES (PR 11 do plano, ecrã a ecrã). Usa do app.js, quando corre (nunca ao
 // carregar): STATE, PB, AUTH, $, setNav, showToast, askConfirm, usePocketBase e currentView.
-import { escHtml } from '../lib/html.js';
+import { escHtml, html } from '../lib/html.js';
 import { registar } from '../lib/acoes.js';
+import { guardarLocal, lerLocal } from '../lib/avisos.js';
+import { descreverCopia } from '../lib/copias.js';
 
 let isAdmin=false, adminSec='geral';
-const ADMIN={ users:[], invites:[], admins:[], health:null, err:'' };
+const ADMIN={ users:[], invites:[], admins:[], health:null, copia:null, err:'' };
 async function checkAdmin(){
   isAdmin=false;
   if(usePocketBase&&AUTH.user&&AUTH.user.id){
@@ -22,7 +25,7 @@ function openAdmin(){
   closeAccountMenu();
   document.querySelectorAll('.nav-btn').forEach(b=>b.classList.remove('active'));
   const fb=document.querySelector('.filter-bar'); if(fb) fb.style.display='none';
-  currentView='admin'; renderAdmin(); loadAdminData(); window.scrollTo({top:0});
+  currentView='admin'; renderAdmin(); loadAdminData(); loadCopia(); window.scrollTo({top:0});
 }
 function setAdminSec(s){ adminSec=s; renderAdmin(); }
 async function loadAdminData(){
@@ -39,6 +42,32 @@ async function loadAdminData(){
   }
   if(currentView==='admin') renderAdmin();
   if(!ADMIN.health) runHealth();
+}
+async function loadCopia(){
+  ADMIN.copia=null; if(currentView==='admin') renderAdmin();
+  if(!usePocketBase) ADMIN.copia={ultima:new Date(Date.now()-2*864e5).toISOString()};
+  else {
+    try{
+      const r=await fetch(`${PB_URL}/api/copia-seguranca`,{headers:AUTH.authHeader(),signal:AbortSignal.timeout(8000)});
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      ADMIN.copia=await r.json();
+    }
+    catch(e){ ADMIN.copia={falhou:true}; }   // não saber não é o mesmo que não haver cópias
+  }
+  if(currentView==='admin') renderAdmin();
+}
+function painelCopia(){
+  const c=ADMIN.copia;
+  let estado;
+  if(!c) estado=html`<span class="adm-wait">A verificar…</span>`;
+  else if(c.falhou) estado=html`<span class="adm-bad">Não foi possível saber a data</span>`;
+  else {
+    const {recente,texto}=descreverCopia(c.ultima);
+    estado=recente?html`<span class="adm-ok">${texto}</span>`:html`<span class="adm-warn">${texto}</span><p class="adm-hint">Convém fazer uma cópia nova.</p>`;
+  }
+  return html`<div class="adm-panel"><div class="adm-panel-head"><h2>Cópia de segurança</h2><button type="button" class="adm-link" data-action="loadCopia">Ver de novo</button></div>
+    <div class="adm-copia">${estado}</div>
+    <p class="adm-hint">É a cópia mais recente guardada no servidor. Para fazer uma ou ligar as automáticas, abre o painel do PocketBase, em <strong>Settings → Backups</strong>. Guarda também uma cópia fora da NAS.</p></div>`;
 }
 async function runHealth(){
   const probe=async(url)=>{ const t=performance.now();
@@ -60,7 +89,11 @@ const ADMIN_CHECKS=[
   {id:'backup',t:'Fazer uma cópia de segurança', p:'No painel: Settings → Backups. Guarda uma cópia fora do servidor.'},
   {id:'share', t:'Testar o link público da estante', p:'Abre o teu link /c/… numa janela privada e confirma que só mostra título, autor, capa, coleção e estado.'},
 ];
-function checkDone(id){ try{ const k='adminCheck:'+id; localStorage.getItem(k)?localStorage.removeItem(k):localStorage.setItem(k,new Date().toISOString().slice(0,10)); }catch{} renderAdmin(); }
+function checkDone(id){
+  const k='adminCheck:'+id;
+  if(!guardarLocal(k,lerLocal(k)?'':new Date().toISOString().slice(0,10))) showToast('Não foi guardado: este browser não deixa guardar dados');
+  renderAdmin();
+}
 function adminState(email){
   const inv=ADMIN.invites.find(i=>(i.email||'').toLowerCase()===(email||'').toLowerCase());
   return inv;
@@ -108,6 +141,7 @@ function renderAdmin(){
         <div class="adm-tile"><div class="adm-k">PORBASE</div>${st(H.porbase,'A responder')}</div>
         <div class="adm-tile"><div class="adm-k">Goodreads (BiblioReads)</div>${slow?`<span class="adm-warn">Lento · <span class="num">${H.gr.ms}</span> ms</span>`:st(H.gr,'A responder')}</div>
       </div></div>
+      ${painelCopia()}
       <div class="adm-panel"><h2>Resumo</h2><ul class="adm-facts">
         <li><strong class="num">${ADMIN.users.length}</strong> ${ADMIN.users.length===1?'conta':'contas'} · <strong class="num">${ADMIN.invites.filter(i=>!i.suspended).length}</strong> convites ativos · <strong class="num">${ADMIN.invites.filter(i=>i.suspended).length}</strong> suspensos</li>
         <li><strong class="num">${STATE.books.length}</strong> livros na tua estante · <strong class="num">${STATE.libs.length}</strong> coleções</li>
@@ -138,7 +172,7 @@ function renderAdmin(){
   }
   if(adminSec==='verificacoes'){
     body=`<div class="adm-panel"><h2>Verificações</h2><p class="adm-hint">Coisas que ficaram por fazer. Marca-as quando estiverem feitas (fica guardado neste browser).</p>
-      <ul class="adm-checks">${ADMIN_CHECKS.map(c=>{ let done=''; try{ done=localStorage.getItem('adminCheck:'+c.id)||''; }catch{}
+      <ul class="adm-checks">${ADMIN_CHECKS.map(c=>{ const done=lerLocal('adminCheck:'+c.id);
         return `<li class="${done?'is-done':''}"><span class="${done?'adm-ok':'adm-warn'}">${done?'Feito':'Por fazer'}</span><div><strong>${c.t}</strong><p>${c.p}</p>${done?`<p class="adm-sub">Marcado a ${fmtDate(done)}</p>`:''}</div>
         <button type="button" class="adm-link" data-action="checkDone" data-arg="${c.id}">${done?'Desmarcar':'Marcar como feito'}</button></li>`; }).join('')}</ul></div>`;
   }
@@ -153,6 +187,7 @@ registar({
   removeInvite: ({ el }) => removeInvite(el.dataset.id),
   checkDone: ({ arg }) => checkDone(arg),
   runHealth: () => runHealth(),
+  loadCopia: () => loadCopia(),
   'submit:sendInvite': ({ e }) => { e.preventDefault(); return sendInvite(); },
 });
 

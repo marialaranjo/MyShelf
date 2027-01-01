@@ -152,20 +152,3 @@ test('Completar páginas: encontra na PORBASE, pede confirmação e grava', asyn
   await page.locator('.split-apply').click();
   await expect.poll(() => page.evaluate(i => STATE.books.find(b => b.id === i).pages, id)).toBe(349);
 });
-
-test('«Li hoje» regista o dia uma só vez por livro', async ({ page }) => {
-  const id = await page.evaluate(async () => {
-    for (const b of STATE.books.filter(x => x._shelf === 'a-ler')) await DB.updateBook(b.id, { status: 'nao-lido' });
-    const b = STATE.books[0];
-    await DB.updateBook(b.id, { status: 'a-ler', readingSessions: '[]' });
-    await loadAll();
-    return b.id;
-  });
-  const sessoes = () => page.evaluate(i => JSON.parse(STATE.books.find(b => b.id === i).readingSessions || '[]').length, id);
-  await irPara(page, 'stats');
-  await page.locator('.lihoje-btn').click();
-  await expect.poll(sessoes).toBe(1);
-  await page.locator('.lihoje-btn').click();
-  await page.waitForTimeout(500);
-  expect(await sessoes()).toBe(1);
-});

@@ -2,20 +2,22 @@
 // Módulo ES (PR 11 do plano, ecrã a ecrã). Usa do app.js, quando corre (nunca ao
 // carregar): STATE, DB, $, openModal, showToast, askConfirm, afterSave, colorFor, pct,
 // currentView, unsavedChanges e os outros ajudantes gerais.
-import { escHtml, escAttr, safeUrl } from '../lib/html.js';
+import { escHtml, escAttr, safeUrl, html } from '../lib/html.js';
 import { registar } from '../lib/acoes.js';
+import { guardarLocal as lsSet, lerLocal as lsGet, registarFalha } from '../lib/avisos.js';
+import { localCorresponde, noLocal, textoLocal } from '../lib/local.js';
+import { etiquetaCorresponde, temEtiqueta, limparEtiquetas, chaveEtiqueta, etiquetasDosLivros } from '../lib/etiquetas.js';
+import { ESTADOS, estadoDaChave } from '../lib/estados.js';
+import { campoEtiquetas, lerCampoEtiquetas, filtroEtiquetaHtml, nomeEtiqueta } from './etiquetas.js';
+import { camposLocal, lerCamposLocal, filtroLocalHtml, nomeFiltroLocal } from './localizacao.js';
 
 let activeFilter = '';
+let localFilter = '';   // estante ou prateleira escolhida em «Onde está» (ver noLocal, em lib/local.js)
+let etiquetaFilter = '';   // chave da etiqueta escolhida (ver chaveEtiqueta, em lib/etiquetas.js)
 let bulkMode = false;
 let bulkSelected = new Set();
 
 // ── Catálogo: capas em cortiça (vista «Quadro») e prateleiras ──────────────
-const CATS=[
-  {key:'a-ler',label:'A ler'},
-  {key:'lido',label:'Lidos'},
-  {key:'para-ler',label:'Para ler'},
-];
-
 function coverFace(b){
   const t=escHtml(b.title||''); const a=escHtml(b.author||'');
   const initial=escHtml((b.title||'?').trim().charAt(0).toUpperCase());
@@ -29,7 +31,7 @@ function coverFace(b){
     </div>`;
 }
 function bookItemHtml(b){
-  const pipCls=b._shelf==='a-ler'?'pip-lendo':b._shelf==='lido'?'pip-lido':'pip-para';
+  const pipCls='pip-'+estadoDaChave(b._shelf).cor;
   const progress=b._shelf==='a-ler'&&b.pagesRead?`<div class="cover-progress" style="width:${pct(b)}%"></div>`:'';
   const lent=b.lent?'<span class="cover-lent" title="Emprestado" aria-hidden="true"></span>':'';
   const qty=(b.quantity&&b.quantity>1)?`<span class="cover-qty" title="${b.quantity} exemplares" aria-label="${b.quantity} exemplares">×${b.quantity}</span>`:'';
@@ -66,7 +68,7 @@ function buildShelves(){
   currentView='catalogo';
   const q=($('search-input')?.value||'').toLowerCase();
   let all=STATE.books;
-  if(q) all=all.filter(b=>(b.title||'').toLowerCase().includes(q)||(b.author||'').toLowerCase().includes(q)||(b.isbn||'').toLowerCase().includes(q));
+  if(q) all=all.filter(b=>(b.title||'').toLowerCase().includes(q)||(b.author||'').toLowerCase().includes(q)||(b.isbn||'').toLowerCase().includes(q)||localCorresponde(b.location,q)||etiquetaCorresponde(b.tags,q));
 
   // Determinar conjunto + título conforme o filtro activo
   let filtered=all, title='Todos';
@@ -76,17 +78,27 @@ function buildShelves(){
     title=lib?((lib.icon?lib.icon+' ':'')+lib.name):'Coleção';
     filtered=all.filter(b=>b.library===libId);
   } else if(activeFilter){
-    title=CATS.find(c=>c.key===activeFilter)?.label||'';
+    title=estadoDaChave(activeFilter).plural;
     filtered=all.filter(b=>b._shelf===activeFilter);
   }
+
+  // Junta-se ao filtro de cima. Se a estante escolhida já não existe (ou é de outra coleção), sai.
+  const colecao=activeFilter.indexOf('col:')===0?activeFilter.slice(4):null;
+  const nomeLocal=localFilter?nomeFiltroLocal(localFilter,colecao):'';
+  if(!nomeLocal) localFilter='';
+  else { filtered=filtered.filter(b=>noLocal(b,localFilter)); title=title==='Todos'?nomeLocal:`${title} · ${nomeLocal}`; }
+  // A etiqueta atravessa as coleções: mantém-se ao mudar de coleção. Só sai se já nenhum livro a tiver.
+  const nomeEtq=etiquetaFilter?nomeEtiqueta(etiquetaFilter):'';
+  if(!nomeEtq) etiquetaFilter='';
+  else { filtered=filtered.filter(b=>temEtiqueta(b,etiquetaFilter)); title=title==='Todos'?nomeEtq:`${title} · ${nomeEtq}`; }
 
   filtered=sortBooks(filtered);
   // Cabeçalho ÚNICO em todos os casos (incluindo "Todos")
   let html=`<div class="shelf-context"><h2 class="shelf-title">${escHtml(title)} <span class="shelf-count">· ${filtered.length} ${filtered.length===1?'livro':'livros'}</span></h2>
-    <button type="button" class="bulk-toggle" data-action="toggleBulkMode">${bulkMode?'Cancelar seleção':'Selecionar'}</button>${catalogControls()}</div>`;
+    <button type="button" class="bulk-toggle" data-action="toggleBulkMode">${bulkMode?'Cancelar seleção':'Selecionar'}</button>${catalogControls(colecao)}</div>`;
   if(!filtered.length){
     html+=`<div class="shelf-empty"><p class="shelf-empty-t">Esta prateleira ainda espera pelo primeiro livro.</p>
-      <p>${activeFilter||q?'Nenhum livro corresponde a este filtro ou pesquisa.':'Adiciona o primeiro em «Adicionar».'}</p></div>`;
+      <p>${activeFilter||localFilter||etiquetaFilter||q?'Nenhum livro corresponde a este filtro ou pesquisa.':'Adiciona o primeiro em «Adicionar».'}</p></div>`;
   } else if(catalogView==='estante'){
     html+=buildBookcase(filtered);
   } else if(catalogView==='lista'){
@@ -106,8 +118,6 @@ function buildShelves(){
 // ESTANTE (Fase 3) — lombadas em prateleiras, com decoração por ambiente.
 // A vista "Quadro" (cortiça, acima) continua disponível como alternativa.
 // ═══════════════════════════════════════════════════════════════════════════
-const lsGet=(k,d)=>{ try{ return localStorage.getItem(k)||d; }catch{ return d; } };
-const lsSet=(k,v)=>{ try{ localStorage.setItem(k,v); }catch{} };
 let catalogView = lsGet('catalogView','estante');   // 'estante' | 'lista' | 'quadro'
 let shelfSort   = lsGet('shelfSort','nenhuma');     // ver SORT_OPTS ('altura' = mais páginas primeiro)
 const SORT_OPTS=[['nenhuma','Sem ordem'],['titulo','Título (A–Z)'],['autor','Autor (apelido)'],['altura','Páginas (mais primeiro)'],['recentes','Adicionados há menos tempo'],['estado','Estado (a ler primeiro)'],['cor','Cor']];
@@ -129,7 +139,7 @@ function sortBooks(list){
     return [...list].sort((x,y)=>when(y)-when(x)||byTitle(x,y));
   }
   if(shelfSort==='estado'){
-    const ord={'a-ler':0,'para-ler':1,'lido':2};
+    const ord={'a-ler':0,'para-ler':1,'lido':2,'desisti':3};
     return [...list].sort((x,y)=>(ord[x._shelf]??1)-(ord[y._shelf]??1)||byTitle(x,y));
   }
   return list;
@@ -142,29 +152,28 @@ function buildBookList(books){
   const rows=books.map(b=>{
     const sel=bulkMode&&bulkSelected.has(b.id);
     const act=bulkMode?'toggleBulkSelect':'openModal';
-    const st=b._shelf==='a-ler'?['bl-lendo','A ler']:b._shelf==='lido'?['bl-lido','Lido']:['bl-para','Para ler'];
+    const st=estadoDaChave(b._shelf);
     const mini=b.cover?`<img src="${escAttr(safeUrl(b.cover))}" alt="" loading="lazy">`:escHtml((b.title||'?').trim().charAt(0).toUpperCase());
-    const extra=[libName(b.library),b.lent?'emprestado':'',b._pending?'por sincronizar':''].filter(Boolean).map(escHtml).join(' · ');
+    const extra=[libName(b.library),textoLocal(b.location),limparEtiquetas(b.tags).join(', '),b.lent?'emprestado':'',b._pending?'por sincronizar':''].filter(Boolean).map(escHtml).join(' · ');
     return `<li><button type="button" class="bl-row${sel?' is-selected':''}" data-action="${act}" data-id="${b.id}" ${bulkMode?`aria-pressed="${sel}"`:''}>
       <span class="bl-mini c-${b.color||'navy'}" aria-hidden="true">${mini}</span>
       <span class="bl-main"><span class="bl-t">${escHtml(b.title||'Sem título')}${b.quantity>1?` <span class="bl-qty num">· ×${b.quantity}</span>`:''}</span>
         <span class="bl-a">${escHtml(b.author||'Autor desconhecido')}${extra?` · ${extra}`:''}</span></span>
-      <span class="bl-st ${st[0]}">${st[1]}</span>${sel?'<span class="bl-check" aria-hidden="true">✓</span>':''}
+      <span class="bl-st bl-${st.cor}">${st.nome}</span>${sel?'<span class="bl-check" aria-hidden="true">✓</span>':''}
     </button></li>`;
   }).join('');
   return `<div class="book-list-wrap"><ul class="book-list">${rows}</ul></div>`;
 }
-function shelfStatusLabel(b){ return b._shelf==='a-ler'?'A ler':b._shelf==='lido'?'Lido':'Para ler'; }
 function shelfAria(b){
-  return `${b.title||'Sem título'}, ${b.author||'autor desconhecido'} — ${shelfStatusLabel(b)}`
-    +(b.quantity>1?`, ${b.quantity} exemplares`:'')+(b.lent?', emprestado':'')+(b._pending?', por sincronizar':'');
+  return `${b.title||'Sem título'}, ${b.author||'autor desconhecido'} — ${estadoDaChave(b._shelf).nome}`
+    +(b.location?`, ${textoLocal(b.location)}`:'')+(b.quantity>1?`, ${b.quantity} exemplares`:'')+(b.lent?', emprestado':'')+(b._pending?', por sincronizar':'');
 }
 function spineHtml(b){
   const p=Math.min((b.pages||300)/1000,1);                     // sem nº de páginas → altura média
   const h=Math.round(176+p*68), w=Math.round(48+p*28);
   const sel=bulkMode&&bulkSelected.has(b.id);
   const act=bulkMode?'toggleBulkSelect':'openModal';
-  const pip=b._shelf==='a-ler'?'pip-lendo':b._shelf==='lido'?'pip-lido':'pip-para';
+  const pip='pip-'+estadoDaChave(b._shelf).cor;
   return `<div class="slot"><button type="button" class="spine c-${b.color||'navy'}${sel?' is-selected':''}" style="--h:${h};--w:${w}" tabindex="-1"
       data-action="${act}" data-id="${b.id}" ${bulkMode?`aria-pressed="${sel}"`:''} aria-label="${escAttr(shelfAria(b))}" title="${escAttr((b.title||'')+' — '+(b.author||''))}">
     ${b._shelf==='a-ler'?'<span class="spine-ribbon" aria-hidden="true"></span>':''}
@@ -207,17 +216,18 @@ function buildBookcase(books){
       <div class="shelf-row">${html}</div></div>
     <div class="room-floor" aria-hidden="true"></div></div>`;
 }
-function catalogControls(){
+function catalogControls(colecao){
   const seg=(items,cur,act)=>items.map(([v,l])=>`<button type="button" aria-pressed="${v===cur}" data-action="${act}" data-arg="${v}">${l}</button>`).join('');
   // No telemóvel ficam recolhidos atrás de «Ordenar e vista» (no computador estão sempre abertos)
   const wide=window.matchMedia&&matchMedia('(min-width:701px)').matches;
   const sortLabel=(SORT_OPTS.find(([k])=>k===shelfSort)||SORT_OPTS[0])[1];
   const resumo=`${{estante:'Estante',lista:'Lista',quadro:'Quadro'}[catalogView]||'Estante'} · ${sortLabel}`;
+  const filtros=String(filtroLocalHtml(localFilter,colecao))+String(filtroEtiquetaHtml(etiquetaFilter,colecao));
   return `<details class="cat-more" ${wide||catMoreOpen?'open':''}>
-    <summary>Ordenar e vista <span class="cat-more-now">${resumo}</span></summary>
+    <summary>${escHtml(filtros?'Filtrar e ordenar':'Ordenar e vista')} <span class="cat-more-now">${resumo}</span></summary>
     <div class="cat-controls">
     <div class="cat-group" role="group" aria-label="Vista"><span class="cat-label">Vista</span><div class="cat-seg">${seg([['estante','Estante'],['lista','Lista'],['quadro','Quadro']],catalogView,'setCatalogView')}</div></div>
-    <div class="cat-group"><label class="cat-label" for="cat-sort">Ordenar</label>
+    ${filtros}<div class="cat-group"><label class="cat-label" for="cat-sort">Ordenar</label>
       <select id="cat-sort" class="cat-select">${SORT_OPTS.map(([v,l])=>`<option value="${v}"${v===shelfSort?' selected':''}>${l}</option>`).join('')}</select></div>
   </div></details>`;
 }
@@ -225,18 +235,15 @@ let catMoreOpen=false;   // lembra se ficou aberto no telemóvel enquanto se mud
 document.addEventListener('toggle',e=>{ if(e.target.classList&&e.target.classList.contains('cat-more')) catMoreOpen=e.target.open; },true);
 function bulkBarHtml(){
   const n=bulkSelected.size;
-  const libOpts=STATE.libs.map(l=>`<option value="${l.id}">${escHtml((l.icon?l.icon+' ':'')+l.name)}</option>`).join('');
   return `<div class="bulk-bar" id="bulk-bar">
     <span class="bulk-count">${n} selecionado${n===1?'':'s'}</span>
     <select id="bulk-status" aria-label="Mudar o estado dos selecionados" ${n?'':'disabled'}>
       <option value="">Mudar estado…</option>
-      <option value="nao-lido">Por ler</option><option value="a-ler">A ler</option><option value="lido">Lido</option>
+      ${String(html`${ESTADOS.map(s=>html`<option value="${s.status}">${s.nome}</option>`)}`)}
     </select>
     <button type="button" data-action="applyBulkStatus" ${n?'':'disabled'}>Aplicar</button>
-    <select id="bulk-lib" aria-label="Mudar a coleção dos selecionados" ${n?'':'disabled'}>
-      <option value="">Mudar coleção…</option>${libOpts}
-    </select>
-    <button type="button" data-action="applyBulkLib" ${n?'':'disabled'}>Aplicar</button>
+    <button type="button" data-action="openBulkMove" ${n?'':'disabled'}>Mover para…</button>
+    ${String(html`<button type="button" data-action="openBulkTags" ${n?'':'disabled'}>Etiquetar…</button>`)}
     <button type="button" class="danger" data-action="applyBulkDelete" ${n?'':'disabled'}>Apagar</button>
   </div>`;
 }
@@ -254,11 +261,73 @@ async function applyBulkStatus(){
   unsavedChanges=true; bulkMode=false; bulkSelected=new Set(); afterSave(); buildShelves();
   showToast('Estado atualizado');
 }
-async function applyBulkLib(){
-  const library=$('bulk-lib')?.value; if(!library||!bulkSelected.size) return;
-  for(const id of bulkSelected) await DB.updateBook(id,{library});
-  unsavedChanges=true; bulkMode=false; bulkSelected=new Set(); afterSave(); buildShelves();
-  showToast('Coleção atualizada');
+// «Mover para…»: coleção, estante e prateleira de uma vez. Mudar só a coleção deixava nos
+// livros a estante da casa antiga. O que os livros escolhidos já têm em comum vem preenchido.
+function openBulkMove(){
+  const livros=STATE.books.filter(b=>bulkSelected.has(b.id)); if(!livros.length) return;
+  const comum=campo=>livros.every(b=>(b[campo]||'')===(livros[0][campo]||''))?livros[0][campo]||'':null;
+  const lib=comum('library'), n=livros.length;
+  openSheet(String(html`
+    <div class="edit-head">Mover ${n} ${n===1?'livro':'livros'}</div>
+    <form class="edit-form" data-onsubmit="saveBulkMove">
+      <div class="efield"><label for="mv-lib">Coleção</label><select id="mv-lib">
+        ${lib===null?html`<option value="manter">Manter a coleção de cada um</option>`:''}<option value="">Sem coleção</option>
+        ${STATE.libs.map(l=>html`<option value="${l.id}" ${l.id===lib?'selected':''}>${(l.icon?l.icon+' ':'')+l.name}</option>`)}</select></div>
+      ${camposLocal('mv',comum('location')||'')}
+      <p class="lx-hint">${n===1?'O livro fica':'Os livros ficam todos'} nesta estante e prateleira. Em branco, ${n===1?'fica':'ficam'} por arrumar.</p>
+      <div class="edit-actions">
+        <button type="submit" class="btn-edit">Mover</button>
+        <button type="button" class="btn-lend" data-action="closeModal">Cancelar</button>
+      </div>
+    </form>`),'mv-lib');
+}
+async function saveBulkMove(e){
+  e.preventDefault();
+  const library=$('mv-lib').value, location=lerCamposLocal('mv');
+  const dados=library==='manter'?{location}:{library,location};
+  const total=bulkSelected.size;
+  const falhas=await gravarSelecionados(e.target,()=>dados,'mover livro');
+  showToast(falhas?`${falhas} de ${total} não ${falhas===1?'foi movido':'foram movidos'}: continuam selecionados`:total===1?'Livro movido':`${total} livros movidos`);
+}
+// Grava os livros selecionados, um a um, a partir de uma janela. dadosDe(livro) → o que muda,
+// ou null se não muda nada. Devolve quantos falharam.
+async function gravarSelecionados(form,dadosDe,oque){
+  form.querySelector('[type="submit"]').disabled=true;   // um segundo toque não repete
+  for(const id of [...bulkSelected]){
+    const b=STATE.books.find(x=>x.id===id), dados=b&&dadosDe(b);
+    try{ if(dados) await DB.updateBook(id,dados); bulkSelected.delete(id); }
+    catch(err){ registarFalha(oque,err); }
+  }
+  const falhas=bulkSelected.size;   // os que falharam continuam selecionados, para tentar outra vez
+  unsavedChanges=true; if(!falhas) bulkMode=false;
+  afterSave(); closeModal(); buildShelves();
+  return falhas;
+}
+// «Etiquetar…»: junta etiquetas às que cada livro já tem, ou tira as que se escolherem.
+function openBulkTags(){
+  const livros=STATE.books.filter(b=>bulkSelected.has(b.id)); if(!livros.length) return;
+  const n=livros.length, tem=etiquetasDosLivros(livros);
+  openSheet(String(html`
+    <div class="edit-head">Etiquetar ${n} ${n===1?'livro':'livros'}</div>
+    <form class="edit-form" data-onsubmit="saveBulkTags">
+      ${campoEtiquetas('bt',[],'Juntar etiquetas')}
+      ${tem.length?html`<fieldset class="etq-tirar"><legend>Tirar etiquetas</legend>${tem.map(t=>html`<label class="ext-opt"><input type="checkbox" name="bt-tirar" value="${t.chave}"><span>${t.nome}${n>1?` (${t.n} de ${n})`:''}</span></label>`)}</fieldset>`:''}
+      <div class="edit-actions">
+        <button type="submit" class="btn-edit">Guardar</button>
+        <button type="button" class="btn-lend" data-action="closeModal">Cancelar</button>
+      </div>
+    </form>`),'bt-etiquetas');
+}
+async function saveBulkTags(e){
+  e.preventDefault();
+  const juntar=lerCampoEtiquetas('bt'), tirar=new Set([...e.target.querySelectorAll('[name="bt-tirar"]:checked')].map(x=>x.value));
+  if(!juntar.length&&!tirar.size){ showToast('Escreve ou escolhe uma etiqueta'); $('bt-etiquetas').focus(); return; }
+  const total=bulkSelected.size;
+  const falhas=await gravarSelecionados(e.target,b=>{
+    const antes=limparEtiquetas(b.tags), tags=limparEtiquetas([...antes.filter(t=>!tirar.has(chaveEtiqueta(t))),...juntar]);
+    return tags.join()===antes.join()?null:{tags};
+  },'etiquetar livro');
+  showToast(falhas?`${falhas} de ${total} não ${falhas===1?'foi alterado':'foram alterados'}: continuam selecionados`:'Etiquetas atualizadas');
 }
 async function applyBulkDelete(){
   if(!bulkSelected.size) return;
@@ -278,10 +347,15 @@ function setFilter(btn,status){
   renderFilterChips();
   buildShelves();
 }
+document.addEventListener('change',e=>{
+  const id=e.target&&e.target.id;
+  if(id==='cat-local') localFilter=e.target.value; else if(id==='cat-etiqueta') etiquetaFilter=e.target.value; else return;
+  buildShelves(); setTimeout(()=>$(id)?.focus(),0);
+});
 // Reconstrói a barra de filtros: estados + uma chip por coleção
 function renderFilterChips(){
   const bar=document.querySelector('.filter-bar'); if(!bar) return;
-  const status=[['','Todos'],['a-ler','A ler'],['lido','Lidos'],['para-ler','Para ler']];
+  const status=[['','Todos'],...ESTADOS.map(s=>[s.chave,s.plural])];
   let html=status.map(([k,l])=>`<button class="fchip${activeFilter===k?' active':''}" data-action="setFilter" data-arg="${k}">${l}</button>`).join('');
   if(STATE.libs.length){
     html+=`<span class="fchip-sep" aria-hidden="true"></span>`;
@@ -350,10 +424,23 @@ document.addEventListener('focusin',e=>{
 
 // «A ler» no menu e no resumo: mostra a estante já filtrada.
 function filtrarEstante(f){ activeFilter=f; renderFilterChips(); buildShelves(); }
+// Tocar numa etiqueta da ficha: todos os livros com ela, em todas as coleções.
+function verEtiqueta(chave){
+  closeModal();
+  const s=$('search-input'); if(s) s.value='';
+  etiquetaFilter=chave; localFilter=''; bulkMode=false; bulkSelected=new Set();
+  setFilter(null,'');
+  window.scrollTo({top:0});
+  const t=document.querySelector('.shelf-title'); if(t){ t.tabIndex=-1; t.focus({preventScroll:true}); }
+}
 
 registar({
+  openBulkTags: () => openBulkTags(),
+  'submit:saveBulkTags': ({ e }) => saveBulkTags(e),
+  verEtiqueta: ({ arg }) => verEtiqueta(arg),
   applyBulkDelete: () => applyBulkDelete(),
-  applyBulkLib: () => applyBulkLib(),
+  openBulkMove: () => openBulkMove(),
+  'submit:saveBulkMove': ({ e }) => saveBulkMove(e),
   applyBulkStatus: () => applyBulkStatus(),
   setCatalogView: ({ arg }) => setCatalogView(arg),
   setShelfSort: ({ arg }) => setShelfSort(arg),

@@ -6,6 +6,7 @@ import { escHtml, escAttr } from '../lib/html.js';
 import { isbnNorm } from '../lib/livros.js';
 import { normTitle, compactName, titleSimilar, proposeWishSplit } from '../lib/texto.js';
 import { registar } from '../lib/acoes.js';
+import { guardarLocal, registarFalha, temResposta } from '../lib/avisos.js';
 import { renderWishlist } from './wishlist.js';
 
 // ── Separar título e autor nos desejos ────────────────────────────────────
@@ -16,19 +17,19 @@ import { renderWishlist } from './wishlist.js';
 // fim do texto e o resto bate com o título encontrado. Nada muda sem revisão.
 let wishSplitStop=false, wishSplitProps=[];
 async function lookupForSplit(q){
-  const out=[];
+  const out=[]; let falhou=false;
   try{
     const r=await fetch(`/api/google-books?q=${encodeURIComponent(q)}&maxResults=8`,{headers:AUTH.authHeader()});
-    if(r.ok){ const d=await r.json(); for(const it of (d.items||[])){ const v=it.volumeInfo||{}; out.push({src:'Google Books',title:v.title||'',authors:v.authors||[]}); } }
-  }catch(_){}
+    if(temResposta(r)){ const d=await r.json(); for(const it of (d.items||[])){ const v=it.volumeInfo||{}; out.push({src:'Google Books',title:v.title||'',authors:v.authors||[]}); } }
+  }catch(e){ falhou=true; registarFalha('separar: Google Books',e); }
   try{
     const r=await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=8&fields=title,author_name`);
-    if(r.ok){ const d=await r.json(); for(const doc of (d.docs||[])) out.push({src:'Open Library',title:doc.title||'',authors:doc.author_name||[]}); }
-  }catch(_){}
-  return out;
+    if(temResposta(r)){ const d=await r.json(); for(const doc of (d.docs||[])) out.push({src:'Open Library',title:doc.title||'',authors:doc.author_name||[]}); }
+  }catch(e){ falhou=true; registarFalha('separar: Open Library',e); }
+  return {res:out,falhou};
 }
 function wishSplitChecked(){ try{ return new Set(JSON.parse(localStorage.getItem(offKey('wishsplit_ok'))||'[]')); }catch{ return new Set(); } }
-function markWishSplitChecked(ids){ try{ const s=wishSplitChecked(); ids.forEach(i=>s.add(i)); localStorage.setItem(offKey('wishsplit_ok'),JSON.stringify([...s].slice(-3000))); }catch{} }
+function markWishSplitChecked(ids){ const s=wishSplitChecked(); ids.forEach(i=>s.add(i)); guardarLocal(offKey('wishsplit_ok'),JSON.stringify([...s].slice(-3000))); }
 function wishSplitCandidates(){
   const ok=wishSplitChecked();
   return STATE.wish.filter(w=>['desejado','comprado'].includes(w.status||'desejado')&&w.title&&!ok.has(w.id));
@@ -47,24 +48,26 @@ function openWishSplit(){
 }
 async function startWishSplit(){
   const c=wishSplitCandidates(); wishSplitStop=false; wishSplitProps=[];
-  const semNada=[];
+  const semNada=[]; let semResposta=0;
   const go=$('split-go'); if(go) go.remove();
   const body=$('split-body');
   body.innerHTML=`<p class="split-progress" id="split-progress" role="status" aria-live="polite">A analisar…</p><button type="button" class="btn-lend" data-action="stopWishSplit">Parar e ver o que já encontrei</button>`;
   for(let i=0;i<c.length&&!wishSplitStop;i++){
     const w=c[i];
-    const res=await lookupForSplit(`${w.title||''} ${w.author||''}`.trim());
+    const {res,falhou}=await lookupForSplit(`${w.title||''} ${w.author||''}`.trim());
     const prop=proposeWishSplit(w,res.filter(r=>r.src==='Google Books'),'Google Books')||proposeWishSplit(w,res.filter(r=>r.src==='Open Library'),'Open Library');
-    if(prop) wishSplitProps.push(prop); else semNada.push(w.id);
+    // Uma fonte falhou: este desejo não conta como visto, para voltar a ser analisado.
+    if(prop) wishSplitProps.push(prop); else if(falhou) semResposta++; else semNada.push(w.id);
     const pr=$('split-progress'); if(pr) pr.textContent=`A analisar ${i+1} de ${c.length}… ${wishSplitProps.length} ${wishSplitProps.length===1?'proposta':'propostas'}`;
     if(!$('split-body')) return;   // a ficha foi fechada
   }
   markWishSplitChecked(semNada);
-  renderWishSplitResults();
+  renderWishSplitResults(semResposta);
 }
-function renderWishSplitResults(){
+function renderWishSplitResults(semResposta){
   const body=$('split-body'); if(!body) return;
-  if(!wishSplitProps.length){ body.innerHTML='<p class="split-progress" role="status">Não encontrei nada para corrigir.</p>'; return; }
+  const aviso=semResposta?` ${semResposta} ${semResposta===1?'desejo ficou':'desejos ficaram'} por analisar: o Google Books ou a Open Library não responderam. Tenta outra vez mais tarde.`:'';
+  if(!wishSplitProps.length){ body.innerHTML='<p class="split-progress" role="status"></p>'; body.firstElementChild.textContent='Não encontrei nada para corrigir.'+aviso; return; }
   const linha=(p,i)=>`<label class="split-item"><input type="checkbox" class="split-check" data-i="${i}" checked>
       <span><span class="split-before">${escHtml(p.before.title)}${p.before.author?` <em>— ${escHtml(p.before.author)}</em>`:' <em>— sem autor</em>'}</span>
       <span class="split-after">${escHtml(p.after.title)} <em>— ${escHtml(p.after.author)}</em></span>
@@ -73,6 +76,7 @@ function renderWishSplitResults(){
   body.innerHTML=`<p class="split-progress" role="status">${wishSplitProps.length} ${wishSplitProps.length===1?'proposta':'propostas'}. Tira o visto às que não estiverem certas.</p>
     <div class="split-list">${wishSplitProps.map(linha).join('')}</div>
     <button type="button" class="btn-edit split-apply" data-action="applyWishSplit">Aplicar as marcadas</button>`;
+  body.firstElementChild.append(aviso);
 }
 async function applyWishSplit(){
   const marcadas=[...document.querySelectorAll('.split-check')].filter(c=>c.checked).map(c=>wishSplitProps[Number(c.dataset.i)]);

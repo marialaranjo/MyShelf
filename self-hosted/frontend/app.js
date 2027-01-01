@@ -29,16 +29,11 @@ document.addEventListener('click', e => {
     case 'startPagesTool': return startPagesTool();
     case 'stopPagesTool': pagesStop=true; return;
     case 'applyPagesTool': return applyPagesTool();
-    case 'openReadingPanel': return openReadingPanel();
-    case 'pauseReadingSession': return pauseReadingSession();
-    case 'saveReadingProgress': return saveReadingProgress();
-    case 'stopReadingSession': return stopReadingSession(true);
     // ID único
     case 'abrirEnriquecimento': return abrirEnriquecimento(id);
     case 'confirmDelete': return confirmDelete(id);
     case 'deleteCollection': return deleteCollection(id);
     case 'doDelete': return doDelete(id);
-    case 'handleReadingBtn': return handleReadingBtn(id);
     case 'openEditModal': return openEditModal(id);
     case 'openLendModal': return openLendModal(id);
     case 'openModal': return openModal(id);
@@ -50,13 +45,12 @@ document.addEventListener('click', e => {
     case 'toggleAccountMenu': return toggleAccountMenu();
     case 'setAmbiente': return setAmbiente(arg);
     // Argumento (sem elemento)
-    case 'updateReadingPages': return updateReadingPages(+arg);
     // Dois IDs
     // Índice numérico
   }
 });
 // Imagens com erro de carregamento: remove-as (substitui onerror="this.remove()")
-document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
+document.addEventListener('error', e => { if (e.target.tagName === 'IMG') { esquecerCapa(e.target.src); e.target.remove(); } }, true);
 
 // Submits (substitui onsubmit inline) — data-onsubmit + data-id no <form>.
 document.addEventListener('submit', e => {
@@ -118,7 +112,7 @@ let usePocketBase = false;
 let unsavedChanges = false;
 
 // ── ESTADO EM MEMÓRIA (cache para render síncrono, como no preview) ────────
-const STATE = { books:[], libs:[], wish:[], loans:[], share:null };
+const STATE = { books:[], libs:[], wish:[], loans:[], sessions:[], share:null };
 let currentView  = 'catalogo';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -131,7 +125,7 @@ async function checkPB(){
     const r=await fetch(`${PB_URL}/api/health`,{signal:ctrl.signal});
     clearTimeout(tid);
     if(r.ok){ usePocketBase=true; return true; }
-  }catch(_){}
+  }catch(e){ registarFalha('servidor sem resposta',e); }
   usePocketBase=false; return false;
 }
 
@@ -144,9 +138,12 @@ async function checkPB(){
 class NetError extends Error{ constructor(causa){ super('Sem ligação ao servidor ('+(causa&&causa.message||causa)+')'); this.name='NetError'; } }
 class PBError extends Error{ constructor(status){ super('PB '+status); this.name='PBError'; this.status=status; } }
 async function pbFetch(url,opts){
-  let r; try{ r=await fetch(url,opts); }catch(e){ throw new NetError(e); }
-  if(r.status>=502&&r.status<=504) throw new NetError('HTTP '+r.status);
-  return r;
+  // Sem confirmar a sessão não se lê nem se grava: com o token fora de prazo, o PocketBase
+  // devolve listas vazias (apagavam a cópia guardada) e recusa as gravações.
+  if(!lastSessionRefresh){ marcarLigacao(false); throw new NetError('sessão por confirmar'); }
+  let r; try{ r=await fetch(url,opts); }catch(e){ marcarLigacao(false); throw new NetError(e); }
+  if(r.status>=502&&r.status<=504){ marcarLigacao(false); throw new NetError('HTTP '+r.status); }
+  marcarLigacao(navigator.onLine!==false); return r;   // resposta a um pedido feito antes de a rede cair: continua sem ligação
 }
 const PB={
   async req(method,path,body){
@@ -183,7 +180,7 @@ const LOCAL={
   get(k){ try{ return JSON.parse(localStorage.getItem(k)||'[]'); }catch{ return []; }},
   set(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); unsavedChanges=true; } catch(e){ if(e.name==='QuotaExceededError') showToast('Armazenamento cheio'); } },
   uid(){ return 'L'+Date.now()+Math.random().toString(36).slice(2,7); },
-  getBooks(){ return LOCAL.get('books'); }, getLibs(){ return LOCAL.get('libs'); }, getWish(){ return LOCAL.get('wish'); }, getLoans(){ return LOCAL.get('loans'); },
+  getBooks(){ return LOCAL.get('books'); }, getLibs(){ return LOCAL.get('libs'); }, getWish(){ return LOCAL.get('wish'); }, getLoans(){ return LOCAL.get('loans'); }, getSessions(){ return LOCAL.get('sessions'); },
   addBook(d){ const b=[...LOCAL.getBooks(),{...d,id:LOCAL.uid(),created:new Date().toISOString()}]; LOCAL.set('books',b); return b[b.length-1]; },
   updateBook(id,d){ LOCAL.set('books',LOCAL.getBooks().map(x=>x.id===id?{...x,...d,updated:new Date().toISOString()}:x)); },
   deleteBook(id){ LOCAL.set('books',LOCAL.getBooks().filter(x=>x.id!==id)); },
@@ -194,6 +191,8 @@ const LOCAL={
   updateWish(id,d){ LOCAL.set('wish',LOCAL.getWish().map(x=>x.id===id?{...x,...d}:x)); },
   deleteWish(id){ LOCAL.set('wish',LOCAL.getWish().filter(x=>x.id!==id)); },
   addLoan(d){ const b=[...LOCAL.getLoans(),{...d,id:LOCAL.uid(),created:new Date().toISOString()}]; LOCAL.set('loans',b); return b[b.length-1]; },
+  addSession(d){ const b=[...LOCAL.getSessions(),{...d,id:LOCAL.uid()}]; LOCAL.set('sessions',b); return b[b.length-1]; },
+  updateSession(id,d){ LOCAL.set('sessions',LOCAL.getSessions().map(x=>x.id===id?{...x,...d}:x)); },
   updateLoan(id,d){ LOCAL.set('loans',LOCAL.getLoans().map(x=>x.id===id?{...x,...d,updated:new Date().toISOString()}:x)); },
 };
 
@@ -230,9 +229,9 @@ function offKey(name){ return `biblio_off_${offUid()}_${name}`; }        // name
 function isTempId(id){ return typeof id==='string' && id.startsWith('tmp_'); }
 function newTempId(){ return 'tmp_'+Date.now()+Math.random().toString(36).slice(2,8); }
 function outboxRead(){ return offRead(offKey('outbox')).map(op=>op.coll?op:Object.assign({coll:'books'},op)); }
-function outboxWrite(o){ offWrite(offKey('outbox'),o); }
+function outboxWrite(o){ offWrite(offKey('outbox'),o); mostrarLigacao(); }
 function outboxAdd(op){
-  const o=outboxRead(); o.push(op); outboxWrite(o);
+  const o=outboxRead(); o.push({n:newTempId(),em:new Date().toISOString(),...op}); outboxWrite(o);
   showToast('Sem ligação: fica guardado neste dispositivo e é enviado quando a rede voltar');
 }
 function pendingCount(){ return outboxRead().length; }
@@ -288,7 +287,7 @@ async function readColl(coll){
     syncOfflineOutbox(); // não bloqueia a leitura; refresca o ecrã sozinho se enviar algo
     return mergeOffline(coll,remote);
   }catch(e){
-    if(!isNetworkError(e)) console.warn('[DB] leitura de '+coll+(e instanceof PBError?' recusada pelo servidor:':' falhou:'),e);
+    if(isNetworkError(e)) marcarLigacao(false,true); else console.warn('[DB] leitura de '+coll+(e instanceof PBError?' recusada pelo servidor:':' falhou:'),e);
     return mergeOffline(coll,offRead(offKey('cache_'+coll)));
   }
 }
@@ -314,92 +313,18 @@ async function updateIn(coll,id,d){
   catch(e){ if(isNetworkError(e)){ outboxAdd({coll,type:'update',targetId:id,data:d,base:serverBase(coll,id,Object.keys(d))}); return Object.assign({},d,{_pending:true}); } notSaved(e); throw e; }
 }
 async function removeIn(coll,id){
-  if(isTempId(id)){ outboxWrite(outboxRead().filter(op=>!(op.type==='add'&&op.tempId===id))); return; }
+  if(isTempId(id)){ outboxWrite(outboxRead().filter(op=>!(op.type==='add'&&(op.tempId===id||op.data.book===id)))); return; }   // e os empréstimos e sessões desse livro
   try{ await PB.remove(coll,id); cacheSet(coll,null,id); }
   catch(e){ if(isNetworkError(e)){ outboxAdd({coll,type:'delete',targetId:id,base:serverBase(coll,id,[])}); return; } notSaved(e); throw e; }
 }
-let offlineSyncing=false;
-async function syncOfflineOutbox(){
-  if(!usePocketBase || offlineSyncing || !AUTH.user) return;
-  const outbox=outboxRead();
-  if(!outbox.length) return;
-  offlineSyncing=true;
-  const remaining=[], idMap={}; let synced=0, refused=0, kept=0;
-  // Um empréstimo feito sem rede pode apontar para um livro também criado sem
-  // rede: o id provisório é trocado pelo id real assim que o livro é criado.
-  const fix=v=>(typeof v==='string'&&idMap[v])?idMap[v]:v;
-  const fixData=d=>{ const o={}; for(const k in d) o[k]=fix(d[k]); return o; };
-  for(const [i,op] of outbox.entries()){
-    if(remaining.length&&op.type!=='add'&&remaining.some(r=>r.tempId&&(r.tempId===op.targetId))){ remaining.push(op); continue; }
-    try{
-      if(op.type==='add'){ const r=await PB.create(op.coll,fixData(op.data)); idMap[op.tempId]=r.id; }
-      else if(op.type==='update'){
-        const data=await resolverConflito(op,fixData(op.data));
-        if(data===null){ kept++; continue; }              // ficou a versão do servidor
-        if(Object.keys(data).length){
-          const r=await PB.update(op.coll,fix(op.targetId),data);
-          // Outras alterações do mesmo registo, mais à frente na fila, partem desta versão (não são conflito).
-          for(const o of outbox.slice(i+1)) if(o.coll===op.coll&&o.targetId===op.targetId&&o.base){
-            o.base.updated=r.updated; for(const k in o.base.valores) if(k in r) o.base.valores[k]=r[k];
-          }
-        }
-      }
-      else if(op.type==='delete'){
-        if(await resolverConflito(op,{})===null){ kept++; continue; }
-        await PB.remove(op.coll,fix(op.targetId));
-      }
-      synced++;
-    }catch(e){
-      if(isNetworkError(e)) remaining.push(op); // continua sem rede, tenta depois
-      else {                                    // recusado pelo servidor, ou erro da app: repetir não resolve
-        refused++; console.warn('[offline] alteração não enviada:',op,e);
-        offWrite(offKey('refused'),offRead(offKey('refused')).concat([{op,erro:String(e&&e.message||e),em:new Date().toISOString()}]).slice(-50));
-      }
-    }
-  }
-  outboxWrite(remaining);
-  offlineSyncing=false;
-  if(refused) showToast(refused===1?'1 alteração feita sem rede não foi aceite pelo servidor':refused+' alterações feitas sem rede não foram aceites pelo servidor');
-  if(synced||kept){
-    if(synced) showToast(synced===1?'1 alteração enviada para o servidor':synced+' alterações enviadas para o servidor');
-    else showToast('Ficou a versão do outro aparelho');
-    unsavedChanges=true; await loadAll();
-    if(currentView==='catalogo') buildShelves(); else if(currentView==='wishlist') renderWishlist(); else if(currentView==='stats') renderResumo(); else if(currentView==='colecoes') renderCollections();
-  }
-}
-window.addEventListener('online', ()=>{ syncOfflineOutbox(); });
-// Antes de enviar uma alteração feita sem rede, confirma que o registo no servidor
-// não mudou entretanto. Devolve os dados a gravar, ou null se fica a versão do servidor.
-// Campos mudados noutro aparelho que esta alteração não toca: não há conflito.
-async function resolverConflito(op,data){
-  if(!op.base||isTempId(op.targetId)) return data;     // fila antiga, ou registo criado sem rede
-  let atual;
-  try{ atual=await PB.get(op.coll,op.targetId); }
-  catch(e){ if(e instanceof PBError&&e.status===404&&op.type==='delete') return {}; throw e; }   // já apagado: nada a fazer
-  if(!atual.updated||atual.updated===op.base.updated) return data;
-  const igual=(a,b)=>JSON.stringify(a==null?null:a)===JSON.stringify(b==null?null:b);
-  const nome=atual.title||atual.name||'Este registo';
-  if(op.type==='delete'){
-    return await askConfirm(`«${nome}» foi alterado noutro aparelho enquanto estavas sem rede. Apagar mesmo assim?`,
-      {ok:'Apagar',cancel:'Manter',danger:true})?{}:null;
-  }
-  const choque=Object.keys(data).filter(k=>!igual(atual[k],op.base.valores[k])&&!igual(atual[k],data[k]));
-  if(!choque.length) return data;
-  const mostrar=v=>v==null||v===''?'(vazio)':typeof v==='boolean'?(v?'sim':'não'):`«${String(v).slice(0,80)}»`;
-  const linhas=choque.map(k=>`${CAMPO_NOME[k]||k}: neste aparelho ${mostrar(data[k])}, no outro ${mostrar(atual[k])}`).join('\n');
-  const minha=await askConfirm(`«${nome}» foi alterado noutro aparelho enquanto estavas sem rede.\n\n${linhas}\n\nQue versão fica?`,
-    {ok:'Fica a deste aparelho',cancel:'Fica a do outro aparelho'});
-  if(minha) return data;
-  const resto={}; for(const k in data) if(!choque.includes(k)) resto[k]=data[k];   // o que não choca é enviado na mesma
-  return Object.keys(resto).length?resto:null;
-}
-const CAMPO_NOME={ title:'Título', author:'Autor', status:'Estado', lent:'Emprestado', lentTo:'Emprestado a', notes:'Notas', library:'Biblioteca', returned:'Devolvido', priority:'Prioridade', url:'Link', pages:'Páginas lidas' };
+// O envio da fila, os conflitos e o painel «Por enviar» estão em views/sem-rede.js.
 
 const DB={
   async getBooks(){ return usePocketBase ? readColl('books')     : LOCAL.getBooks(); },
   async getLibs(){  return usePocketBase ? readColl('libraries') : LOCAL.getLibs(); },
   async getWish(){  return usePocketBase ? readColl('wishlist')  : LOCAL.getWish(); },
   async getLoans(){ return usePocketBase ? readColl('loans')     : LOCAL.getLoans(); },
+  async getSessions(){ return usePocketBase ? readColl('reading_sessions') : LOCAL.getSessions(); },
   async addBook(d){
     const data={quantity:1,...d}; // "quantity" é obrigatório no PocketBase (migração add_quantity) — sem isto o create falhava sempre
     // Já tens este ISBN (mesmo pendente de sincronizar)? Soma à quantidade em vez de duplicar.
@@ -434,6 +359,8 @@ const DB={
   async deleteWish(id){  if(usePocketBase) return removeIn('wishlist',id); LOCAL.deleteWish(id); },
   async addLoan(d){      if(usePocketBase) return createIn('loans',withOwner(d)); return LOCAL.addLoan(d); },
   async updateLoan(id,d){ if(usePocketBase) return updateIn('loans',id,d); return LOCAL.updateLoan(id,d); },
+  async addSession(d){      if(usePocketBase) return createIn('reading_sessions',withOwner(d)); return LOCAL.addSession(d); },
+  async updateSession(id,d){ if(usePocketBase) return updateIn('reading_sessions',id,d); return LOCAL.updateSession(id,d); },
   // Link público de partilha da coleção (só existe com PocketBase — não faz
   // sentido em modo local/demo, não há servidor para responder ao link).
   async getMyShare(){ if(!usePocketBase) return null; try{ const l=await PB.getAll('shares'); return l[0]||null; }catch{ return null; } },
@@ -445,10 +372,11 @@ const DB={
 // entrada, para quando a rede volta e para operações grandes (importar).
 // Sem servidor (demonstração), relê a coleção do localStorage: é local e instantâneo.
 {
-  const ALVO={Book:['books','books'],Lib:['libs','libs'],Wish:['wish','wish'],Loan:['loans','loans']};
+  const ALVO={Book:['books','books'],Lib:['libs','libs'],Wish:['wish','wish'],Loan:['loans','loans'],Session:['sessions','sessions']};
   for(const [suf,[chave,lsKey]] of Object.entries(ALVO)) for(const tipo of ['add','update','delete']){
     const orig=DB[tipo+suf];
     DB[tipo+suf]=async function(a,b){
+      if(tipo!=='add') a=idReal(a);   // criado sem rede e entretanto enviado: já tem outro id
       const r=await orig.call(DB,a,b);
       loadAll.writes=(loadAll.writes||0)+1;
       if(!usePocketBase){ STATE[chave]=LOCAL.get(lsKey).map(chave==='books'?normBook:x=>x); return r; }
@@ -461,7 +389,7 @@ const DB={
   }
 }
 // O que o loadAll recalculava a partir dos dados: contadores e filtros.
-function afterSave(){ refreshALerCount(); refreshLateBadge(); renderFilterChips(); }
+function afterSave(){ guardarCapas(); refreshALerCount(); refreshLateBadge(); renderFilterChips(); }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // GOODREADS via BiblioReads (self-hosted) — do repositório
@@ -587,10 +515,10 @@ async function lookupISBN(raw){
     }catch(err){ console.warn('Goodreads por ISBN falhou:',err.message); }
   }
   const ctrl=new AbortController();
-  const tid=setTimeout(()=>ctrl.abort(),8000);
+  const tid=setTimeout(()=>ctrl.abort(),8000), falhas=[], falhou=(f,e)=>{ falhas.push(f); registarFalha('ISBN: '+f,e); };
   try{
     const r1=await fetch(`https://openlibrary.org/search.json?isbn=${isbn}&fields=title,author_name,publisher,first_publish_year,cover_i,language&limit=1`,{signal:ctrl.signal});
-    const d1=await r1.json(); const bk=(d1.docs||[])[0];
+    const d1=temResposta(r1)?await r1.json():{}; const bk=(d1.docs||[])[0];
     if(bk){
       clearTimeout(tid);
       const langCode=(bk.language||[])[0];
@@ -601,10 +529,10 @@ async function lookupISBN(raw){
         pagesTotal:null, lang:langMap[langCode]||'' };
       return await comPaginas(await enriquecerBasicos(dados));
     }
-  }catch{}
+  }catch(e){ falhou('Open Library',e); }
   try{
     const r2=await fetch(`/api/google-books?q=isbn:${isbn}`,{headers:AUTH.authHeader(),signal:ctrl.signal});
-    const d2=await r2.json();
+    const d2=temResposta(r2)?await r2.json():{};
     if(d2.totalItems>0){
       clearTimeout(tid); const v=d2.items[0].volumeInfo;
       const dados={ isbn, title:v.title||'', author:(v.authors||[]).join(', '), publisher:v.publisher||'',
@@ -613,17 +541,17 @@ async function lookupISBN(raw){
         pagesTotal:v.pageCount||null };
       return await comPaginas(await enriquecerBasicos(dados));
     }
-  }catch{}
+  }catch(e){ falhou('Google Books',e); }
   try{
     const bk=await lookupPorbase(isbn,ctrl.signal);
     if(bk){ clearTimeout(tid); return await comPaginas(await enriquecerBasicos(bk)); }
-  }catch{}
-  clearTimeout(tid); return null;
+  }catch(e){ falhou('PORBASE',e); }
+  clearTimeout(tid); if(falhas.length) throw new FontesError(falhas); return null;
 }
 
 async function lookupPorbase(isbn,signal){
   const res=await fetch(`/api/porbase?id=${isbn}`,{headers:AUTH.authHeader(),signal});
-  if(!res.ok) return null;
+  if(!temResposta(res)) return null;
   const xml=await res.text();
   if(!xml||/Registo inexistente/i.test(xml)) return null;
   const doc=new DOMParser().parseFromString(xml,'application/xml');
@@ -656,21 +584,21 @@ function campoUnimarc(txt,tag,sub){
   const m=l.match(new RegExp('\\$'+sub+'([^$]*)')); return m?m[1].replace(/<([^>]*)>/g,'$1').trim():'';
 }
 function pagesCache(){ try{ return JSON.parse(localStorage.getItem(offKey('pages_cache'))||'{}'); }catch{ return {}; } }
-function pagesCacheSet(isbn,v){ try{ const c=pagesCache(); c[isbn]={...v,t:Date.now()}; localStorage.setItem(offKey('pages_cache'),JSON.stringify(c)); }catch{} }
+function pagesCacheSet(isbn,v){ const c=pagesCache(); c[isbn]={...v,t:Date.now()}; guardarLocal(offKey('pages_cache'),JSON.stringify(c)); }
 async function pagesOpenLibrary(isbn){
-  const r=await fetch(`https://openlibrary.org/isbn/${isbn}.json`); if(!r.ok) return null;
+  const r=await fetch(`https://openlibrary.org/isbn/${isbn}.json`); if(!temResposta(r)) return null;
   const d=await r.json();
   const p=(d.number_of_pages>0&&d.number_of_pages<=5000)?d.number_of_pages:pagesFromExtent(d.pagination);
   return p?{pages:p,src:'Open Library',title:d.title||''}:null;
 }
 async function pagesPorbase(isbn){
-  const r=await fetch(`/api/porbase-unimarc?id=${isbn}`,{headers:AUTH.authHeader()}); if(!r.ok) return null;
+  const r=await fetch(`/api/porbase-unimarc?id=${isbn}`,{headers:AUTH.authHeader()}); if(!temResposta(r)) return null;
   const t=await r.text(); if(!t||/Registo inexistente/i.test(t)) return null;
   const p=pagesFromExtent(campoUnimarc(t,'215','a'));
   return p?{pages:p,src:'PORBASE',title:campoUnimarc(t,'200','a')}:null;
 }
 async function pagesGoogle(isbn){
-  const r=await fetch(`/api/google-books?q=isbn:${isbn}`,{headers:AUTH.authHeader()}); if(!r.ok) return null;
+  const r=await fetch(`/api/google-books?q=isbn:${isbn}`,{headers:AUTH.authHeader()}); if(!temResposta(r)) return null;
   const d=await r.json(); const v=((d.items||[])[0]||{}).volumeInfo||{};
   return v.pageCount>0&&v.pageCount<=5000?{pages:v.pageCount,src:'Google Books',title:v.title||''}:null;
 }
@@ -679,14 +607,15 @@ async function findPages(raw){
   const c=pagesCache()[isbn];
   if(c&&(c.pages||Date.now()-c.t<PAGES_MISS_TTL)) return c.pages?c:null;
   const pt=/^(978|979)?(972|989)/.test(isbn);   // edição portuguesa: PORBASE primeiro
-  const ordem=pt?[pagesPorbase,pagesOpenLibrary,pagesGoogle]:[pagesOpenLibrary,pagesPorbase,pagesGoogle];
-  for(const f of ordem){
-    try{ const r=await f(isbn); if(r){ pagesCacheSet(isbn,r); return r; } }catch(_){}
+  const OL=['Open Library',pagesOpenLibrary], PT=['PORBASE',pagesPorbase], falhas=[];
+  for(const [nome,f] of [...(pt?[PT,OL]:[OL,PT]),['Google Books',pagesGoogle]]){
+    try{ const r=await f(isbn); if(r){ pagesCacheSet(isbn,r); return r; } }catch(e){ falhas.push(nome); registarFalha('páginas: '+nome,e); }
   }
+  if(falhas.length) throw new FontesError(falhas);   // «não respondeu» não se guarda como «não tem»
   pagesCacheSet(isbn,{pages:null}); return null;
 }
 async function comPaginas(d){
-  if(d&&!d.pagesTotal&&d.isbn){ const r=await findPages(d.isbn); if(r) d.pagesTotal=r.pages; }
+  if(d&&!d.pagesTotal&&d.isbn) try{ const r=await findPages(d.isbn); if(r) d.pagesTotal=r.pages; }catch(e){ registarFalha('páginas',e); }
   return d;
 }
 
@@ -709,23 +638,23 @@ function openPagesTool(){
 }
 async function startPagesTool(){
   const c=pagesCandidates().filter(b=>String(b.isbn||'').replace(/[^0-9X]/gi,'').length>=10);
-  pagesStop=false; pagesProps=[]; let nada=0;
+  pagesStop=false; pagesProps=[]; let nada=0, semResposta=0;
   const go=$('pages-go'); if(go) go.remove();
   const body=$('pages-body');
   body.innerHTML=`<p class="split-progress" id="pages-progress" role="status" aria-live="polite">A procurar…</p><button type="button" class="btn-lend" data-action="stopPagesTool">Parar e ver o que já encontrei</button>`;
   for(let i=0;i<c.length&&!pagesStop;i++){
     const b=c[i], antes=pagesCache()[String(b.isbn).replace(/[^0-9X]/gi,'').toUpperCase()];
-    const r=await findPages(b.isbn);
-    if(r) pagesProps.push({id:b.id,title:b.title||'',pages:r.pages,src:r.src,found:r.title||'',ok:!r.title||titleSimilar(b.title,r.title)}); else nada++;
+    let r=null, falhou=false; try{ r=await findPages(b.isbn); }catch(e){ falhou=true; registarFalha('Completar páginas',e); }
+    if(falhou) semResposta++; else if(r) pagesProps.push({id:b.id,title:b.title||'',pages:r.pages,src:r.src,found:r.title||'',ok:!r.title||titleSimilar(b.title,r.title)}); else nada++;
     const pr=$('pages-progress'); if(pr) pr.textContent=`A procurar ${i+1} de ${c.length}… ${pagesProps.length} ${pagesProps.length===1?'encontrado':'encontrados'}`;
     if(!$('pages-body')) return;                     // a ficha foi fechada
     if(!antes) await new Promise(res=>setTimeout(res,350));   // sem pressa com as fontes; o que veio da memória não espera
   }
-  renderPagesResults(nada);
+  renderPagesResults(nada,semResposta);
 }
-function renderPagesResults(nada){
+function renderPagesResults(nada,semResposta){
   const body=$('pages-body'); if(!body) return;
-  const semNada=nada?` Sem resultado em nenhuma fonte: ${nada} (volto a tentar daqui a 30 dias).`:'';
+  const semNada=(nada?` Sem resultado em nenhuma fonte: ${nada} (volto a tentar daqui a 30 dias).`:'')+(semResposta?` ${semResposta} por verificar: alguma fonte não respondeu. Tenta outra vez mais tarde.`:'');
   if(!pagesProps.length){ body.innerHTML=`<p class="split-progress" role="status">Não encontrei páginas para nenhum livro.${semNada}</p>`; return; }
   const linha=(p,i)=>`<label class="split-item"><input type="checkbox" class="pages-check" data-i="${i}" ${p.ok?'checked':''}>
       <span><span class="split-after">${escHtml(p.title)} — <strong class="num">${p.pages}</strong> páginas</span>
@@ -753,15 +682,16 @@ async function searchByText(q){
   const ctrl=new AbortController(); setTimeout(()=>ctrl.abort(),8000);
   try{
     const r=await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=8&fields=title,author_name,isbn,publisher,first_publish_year,cover_i`,{signal:ctrl.signal});
-    const d=await r.json();
+    const d=temResposta(r)?await r.json():{};
     return (d.docs||[]).map(doc=>({title:doc.title||'',author:(doc.author_name||[]).join(', '),isbn:doc.isbn?doc.isbn[0]:'',publisher:(doc.publisher||[])[0]||'',year:doc.first_publish_year?String(doc.first_publish_year):'',cover:doc.cover_i?`https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg`:''}));
-  }catch{
+  }catch(e){
+    registarFalha('pesquisa: Open Library',e); const falhas=['Open Library'];
     try{
       const r2=await fetch(`/api/google-books?q=${encodeURIComponent(q)}&maxResults=8`,{headers:AUTH.authHeader()});
-      const d2=await r2.json();
-      return (d2.items||[]).map(item=>{ const v=item.volumeInfo; return {title:v.title||'',author:(v.authors||[]).join(', '),isbn:v.industryIdentifiers?(v.industryIdentifiers[0]?.identifier||''):'',publisher:v.publisher||'',year:v.publishedDate?v.publishedDate.slice(0,4):'',cover:v.imageLinks?v.imageLinks.thumbnail.replace('http://','https://'):''} });
-    }catch{}
-    return [];
+      const d2=temResposta(r2)?await r2.json():{};
+      if((d2.items||[]).length) return d2.items.map(item=>{ const v=item.volumeInfo; return {title:v.title||'',author:(v.authors||[]).join(', '),isbn:v.industryIdentifiers?(v.industryIdentifiers[0]?.identifier||''):'',publisher:v.publisher||'',year:v.publishedDate?v.publishedDate.slice(0,4):'',cover:v.imageLinks?v.imageLinks.thumbnail.replace('http://','https://'):''} });
+    }catch(e2){ registarFalha('pesquisa: Google Books',e2); falhas.push('Google Books'); }
+    throw new FontesError(falhas);
   }
 }
 
@@ -773,7 +703,6 @@ function $(id){ return document.getElementById(id); }
 function pct(b){ return b.pages && b.pagesRead ? Math.round(b.pagesRead/b.pages*100) : 0; }
 function fmtDate(iso){ if(!iso) return ''; const p=String(iso).slice(0,10).split('-'); return p.length===3 ? `${p[2]}/${p[1]}/${p[0]}` : iso; }
 function daysAgo(d){ if(!d) return 0; return Math.floor((Date.now()-new Date(d).getTime())/86400000); }
-function parseTags(v){ if(!v) return []; if(Array.isArray(v)) return v; try{ return JSON.parse(v); }catch{ return String(v).split(',').map(s=>s.trim()).filter(Boolean); } }
 
 let toastTimer=null;
 // Com uma janela aberta, o resto da página fica inerte: o teclado e os leitores
@@ -806,8 +735,6 @@ function colorFor(b){
   let h=0; for(let i=0;i<key.length;i++) h=(h*31+key.charCodeAt(i))>>>0;
   return COVER_COLORS[h%COVER_COLORS.length];
 }
-// Estado do repo (nao-lido/a-ler/lido) → prateleira do preview (para-ler/a-ler/lido)
-function shelfStatus(b){ return b.status==='lido'?'lido' : b.status==='a-ler'?'a-ler' : 'para-ler'; }
 // Goodreads do repo (contagens 1..5) → histograma do preview (percentagens 5→1)
 function grFromBook(b){
   const g=b.goodreadsData; if(!g) return null;
@@ -828,7 +755,7 @@ function normBook(b){
     color: b.color || colorFor(b),
     pages: parseInt(b.pagesTotal||b.pages||0)||0,
     pagesRead: parseInt(b.pagesRead||0)||0,
-    _shelf: shelfStatus(b),
+    _shelf: estadoDoStatus(b.status).chave,
     synopsis: (b.goodreadsData&&b.goodreadsData.sinopse) || b.synopsis || '',
     gr: b.gr || grFromBook(b),
     dateAdded: b.dateAdded || (b.goodreadsEnrichedAt ? fmtDate(b.goodreadsEnrichedAt) : (b.added?fmtDate(b.added):'')),
@@ -836,13 +763,13 @@ function normBook(b){
 }
 
 // ── CACHE / RECARGA ────────────────────────────────────────────────────────
-function byId(id){ return STATE.books.find(b=>b.id===id); }
+function byId(id){ id=idReal(id); return STATE.books.find(b=>b.id===id); }
 // Leituras e gravações ao mesmo tempo: só a leitura mais recente conta, e se houve uma
 // gravação enquanto se lia (ex.: a Wishlist tem várias páginas), lê-se outra vez, senão
 // a lista antiga chegava depois e apagava do ecrã o que acabou de ser gravado.
 async function loadAll(){
   const g=loadAll.gen=(loadAll.gen||0)+1, w=loadAll.writes||0;   // contadores no próprio loadAll (sem globais novas)
-  let [books,libs,wish,loans,share]=await Promise.all([DB.getBooks(),DB.getLibs(),DB.getWish(),DB.getLoans(),DB.getMyShare()]);
+  let [books,libs,wish,loans,sessions,share]=await Promise.all([DB.getBooks(),DB.getLibs(),DB.getWish(),DB.getLoans(),DB.getSessions(),DB.getMyShare()]);
   if(g!==loadAll.gen) return;
   if(w!==(loadAll.writes||0)) return loadAll();
   // Isolamento por utilizador: na PocketBase, mostra só os registos do dono.
@@ -852,6 +779,7 @@ async function loadAll(){
     const uid=AUTH.user.id;
     books = books.filter(b=>b.owner===uid);
     loans = loans.filter(l=>l.owner===uid);
+    sessions = sessions.filter(s=>s.owner===uid);
     if(libs.some(x=>'owner' in x)) libs = libs.filter(x=>x.owner===uid);
     if(wish.some(x=>'owner' in x)) wish = wish.filter(x=>x.owner===uid);
   }
@@ -860,6 +788,8 @@ async function loadAll(){
   STATE.libs  = libs;
   STATE.wish  = wish;
   STATE.loans = loans;
+  STATE.sessions = sessions;
+  guardarCapas();
   refreshALerCount();
   refreshLateBadge();
   renderFilterChips();
@@ -884,8 +814,7 @@ let lastFocusedEl=null;
 function openModal(id){
   const b=byId(id); if(!b) return;
   const p=pct(b);
-  const statusLabel=b._shelf==='a-ler'?'A ler':b._shelf==='lido'?'Lido':'Para ler';
-  const badgeCls=b._shelf==='a-ler'?'mb-lendo':b._shelf==='lido'?'mb-lido':'mb-para';
+  const estado=estadoDaChave(b._shelf);
   const GR_LABELS=['★★★★★','★★★★','★★★','★★','★'];
   const grRefresh=`<button type="button" class="gr-refresh" data-action="abrirEnriquecimento" data-id="${b.id}">${b.goodreadsData?'Atualizar':'Enriquecer'}</button>`;
   const grHTML=b.gr?`
@@ -898,7 +827,6 @@ function openModal(id){
   // Sem dados Goodreads → linha discreta para enriquecer
   const enrichLine=(!b.goodreadsData)
     ? `<div class="enrich-line"><button type="button" class="gr-refresh" data-action="abrirEnriquecimento" data-id="${b.id}">Enriquecer com Goodreads</button></div>` : '';
-  // Coleção / localização do livro
   const lib=STATE.libs.find(l=>l.id===b.library);
   const libLabel=lib?escHtml((lib.icon?lib.icon+' ':'')+lib.name):'—';
   const metaItems=[
@@ -907,6 +835,7 @@ function openModal(id){
     b.lang?`<div><div class="meta-item-label">Língua</div><div class="meta-item-value">${b.lang==='PT'?'Português':escHtml(b.lang)}</div></div>`:'',
     b.pages?`<div><div class="meta-item-label">Páginas</div><div class="meta-item-value">${Number(b.pages).toLocaleString('pt-PT')}</div></div>`:'',
     `<div><div class="meta-item-label">Coleção</div><div class="meta-item-value">${libLabel}</div></div>`,
+    b.location?`<div><div class="meta-item-label">Onde está</div><div class="meta-item-value">${escHtml(textoLocal(b.location))}</div></div>`:'',
     (b.quantity&&b.quantity>1)?`<div><div class="meta-item-label">Exemplares</div><div class="meta-item-value">${b.quantity}</div></div>`:'',
   ].filter(Boolean).join('');
   const metaHTML=metaItems?`<div class="modal-meta-grid">${metaItems}</div>`:'';
@@ -926,18 +855,18 @@ function openModal(id){
         ${imgSrc}
       </div>
       <div class="modal-meta">
-        <span class="modal-badge ${badgeCls}">${statusLabel}</span>
+        <span class="modal-badge mb-${estado.cor}">${estado.nome}</span>
         <h2 class="modal-title">${escHtml(b.title||'')}</h2>
         <div class="modal-author">${escHtml(b.author||'')}</div>
         ${b.rating?`<div class="modal-stars">${starHTML(b.rating)}</div>`:''}
       </div>
     </div>
     ${b.synopsis?`<p class="modal-sinopse">${escHtml(b.synopsis)}</p>`:''}
-    ${b._shelf==='a-ler'&&b.pagesRead?`
-    <div class="modal-progress"><div class="progress-label"><span>Progresso de leitura</span><span>${b.pagesRead} / ${b.pages} págs &mdash; ${p}%</span></div>
+    ${['a-ler','desisti'].includes(b._shelf)&&b.pagesRead?`
+    <div class="modal-progress"><div class="progress-label"><span>${b._shelf==='desisti'?'Onde ficou':'Progresso de leitura'}</span><span>${b.pages?`${b.pagesRead} / ${b.pages} págs &mdash; ${p}%`:`pág. ${b.pagesRead}`}</span></div>
       <div class="progress-track"><div class="progress-bar" style="width:${p}%"></div></div></div>`:''}
     ${readingCta}
-    ${metaHTML}
+    ${metaHTML}${String(etiquetasDaFicha(b.tags))}
     ${grHTML}
     ${enrichLine}
     ${b.notes?`<div class="modal-section-label">As minhas notas</div><p class="modal-notes">${escHtml(b.notes)}</p>`:''}
@@ -1011,8 +940,7 @@ function trapModalFocus(e){
 // ── EDITAR (persiste na PocketBase) ────────────────────────────────────────
 function openEditModal(id){
   const b=byId(id); if(!b) return;
-  const statusOpts=[['a-ler','A ler'],['lido','Lido'],['para-ler','Para ler']]
-    .map(([v,l])=>`<option value="${v}" ${b._shelf===v?'selected':''}>${l}</option>`).join('');
+  const statusOpts=String(html`${ESTADOS.map(s=>html`<option value="${s.chave}" ${b._shelf===s.chave?'selected':''}>${s.nome}</option>`)}`);
   const ratingOpts=[0,1,2,3,4,5].map(n=>`<option value="${n}" ${(+b.rating||0)===n?'selected':''}>${n===0?'Sem avaliação':'★'.repeat(n)}</option>`).join('');
   const libOpts=`<option value="">Sem coleção</option>`+STATE.libs.map(l=>`<option value="${l.id}" ${b.library===l.id?'selected':''}>${escHtml((l.icon?l.icon+' ':'')+l.name)}</option>`).join('');
   $('modal-body').innerHTML=`
@@ -1024,7 +952,7 @@ function openEditModal(id){
         <div class="efield"><label for="ed-status">Estado</label><select id="ed-status">${statusOpts}</select></div>
         <div class="efield"><label for="ed-rating">Avaliação</label><select id="ed-rating">${ratingOpts}</select></div>
       </div>
-      <div class="efield"><label for="ed-lib">Coleção / Localização</label><select id="ed-lib">${libOpts}</select></div>
+      <div class="efield"><label for="ed-lib">Coleção</label><select id="ed-lib">${libOpts}</select></div>${String(html`${camposLocal('ed',b.location)}${campoEtiquetas('ed',b.tags)}`)}
       <div class="efield-row">
         <div class="efield"><label for="ed-pages">Páginas</label><input id="ed-pages" type="number" inputmode="numeric" min="0" value="${b.pages||''}"></div>
         <div class="efield"><label for="ed-read">Páginas lidas</label><input id="ed-read" type="number" inputmode="numeric" min="0" value="${b.pagesRead||''}"></div>
@@ -1042,19 +970,17 @@ function openEditModal(id){
 async function saveEdit(e,id){
   if(e&&e.preventDefault) e.preventDefault();
   const v=q=>($(q)?$(q).value:'');
-  const shelf=v('ed-status');                 // a-ler | lido | para-ler
-  const status=shelf==='para-ler'?'nao-lido':shelf;   // canónico do repo
   const data={
     title:v('ed-title').trim(),
     author:v('ed-author').trim(),
-    status,
+    status:estadoDaChave(v('ed-status')).status,
     rating:parseInt(v('ed-rating'),10)||0,
     pagesTotal:parseInt(v('ed-pages'),10)||0,
     pagesRead:parseInt(v('ed-read'),10)||0,
     publisher:v('ed-publisher').trim(),
     quantity:Math.max(1,parseInt(v('ed-qty'),10)||1),
     notes:v('ed-notes').trim(),
-    library:v('ed-lib'),
+    library:v('ed-lib'), location:lerCamposLocal('ed'), tags:lerCampoEtiquetas('ed'),
   };
   if(!data.title){ const t=$('ed-title'); if(t) t.focus(); return; }
   await DB.updateBook(id,data); unsavedChanges=true;
@@ -1073,7 +999,7 @@ function openLendModal(id){
     <div class="edit-head">Emprestar livro</div>
     <p class="lend-book">&ldquo;${escHtml(b.title)}&rdquo; &middot; ${escHtml(b.author||'')}</p>
     <form class="edit-form" data-onsubmit="confirmLend" data-id="${id}">
-      <div class="efield"><label for="ln-who">A quem</label><input id="ln-who" placeholder="Quem leva o livro" autocomplete="off" required></div>
+      <div class="efield"><label for="ln-who">A quem</label><input id="ln-who" placeholder="Quem leva o livro" autocomplete="off" required>${nomesSugeridos()}</div>
       <div class="efield-row">
         <div class="efield"><label for="ln-loc">Sai de</label><select id="ln-loc">${locOpts}</select></div>
         <div class="efield"><label for="ln-due">Devolução prevista</label><input id="ln-due" type="date" value="${dueIso}" required></div>
@@ -1088,12 +1014,11 @@ function openLendModal(id){
 async function confirmLend(e,id){
   if(e&&e.preventDefault) e.preventDefault();
   const b=byId(id); if(!b) return;
-  const who=($('ln-who')||{}).value||'';
+  const who=nomeDaPessoa(($('ln-who')||{}).value||'');
   const dueIso=($('ln-due')||{}).value||'';
   if(!who.trim()){ const w=$('ln-who'); if(w) w.focus(); return; }
   const outIso=new Date().toISOString().slice(0,10);
-  await DB.updateBook(id,{lent:true,lentTo:who.trim(),lentDate:outIso});
-  try{ await DB.addLoan({book:id,who:who.trim(),lentDate:outIso,dueDate:dueIso,returnedDate:'',returned:false}); }catch(_){}
+  if(!await emprestar(id,who.trim(),outIso,dueIso)) return;   // recusado: o formulário fica aberto para tentar outra vez
   unsavedChanges=true; afterSave(); viewStale=true;
   $('modal-body').innerHTML=`
     <div class="lend-done">
@@ -1105,9 +1030,7 @@ async function confirmLend(e,id){
   const d=document.querySelector('.lend-done .btn-edit'); if(d) d.focus();
 }
 async function returnBook(id){
-  await DB.updateBook(id,{lent:false,lentTo:'',lentDate:''});
-  try{ const open=(await DB.getLoans()).find(l=>l.book===id&&!l.returned);
-       if(open) await DB.updateLoan(open.id,{returned:true,returnedDate:new Date().toISOString().slice(0,10)}); }catch(_){}
+  if(!await devolver(id)) return;
   unsavedChanges=true; await refresh(); closeModal(); showToast('Devolução registada');
 }
 
@@ -1226,106 +1149,7 @@ function openSheet(html,focusId){
 
 // ADICIONAR (por ISBN, por título, à mão e pelos leitores USB, Bluetooth e câmara): está em views/adicionar.js.
 
-// ═══════════════════════════════════════════════════════════════════════════
-// SESSÃO DE LEITURA — cronómetro flutuante + painel de progresso
-// ═══════════════════════════════════════════════════════════════════════════
-let readingState={ active:false, paused:false, bookId:null, bookTitle:'', bookCover:'', color:'slate',
-  pagesStart:0, pagesCurrent:0, pagesTotal:0, elapsed:0, timerHandle:null };
-
-function fmtTime(ms){ const s=Math.floor(ms/1000),m=Math.floor(s/60),h=Math.floor(m/60);
-  return h>0?`${h}:${String(m%60).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`:`${String(m).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`; }
-
-async function handleReadingBtn(bookId){
-  if(readingState.active&&readingState.bookId===bookId){ openReadingPanel(); return; }
-  if(readingState.active){ if(!await askConfirm('Tens uma sessão activa noutro livro. Terminar e começar esta?',{ok:'Terminar e começar'})) return; await stopReadingSession(true); }
-  const b=byId(bookId); if(b) startReadingSession(b);
-}
-function startReadingSession(book){
-  Object.assign(readingState,{ active:true, paused:false, bookId:book.id, bookTitle:book.title||'', bookCover:book.cover||'', color:book.color||'slate',
-    pagesStart:parseInt(book.pagesRead||0)||0, pagesCurrent:parseInt(book.pagesRead||0)||0, pagesTotal:parseInt(book.pages||book.pagesTotal||0)||0, elapsed:0 });
-  localStorage.setItem('readingState',JSON.stringify({bookId:readingState.bookId,bookTitle:readingState.bookTitle,bookCover:readingState.bookCover,color:readingState.color,pagesStart:readingState.pagesStart,pagesCurrent:readingState.pagesCurrent,pagesTotal:readingState.pagesTotal}));
-  startReadingTimer(); updateFloat(); $('reading-float').classList.add('visible');
-  showToast('Sessão iniciada — '+book.title);
-}
-function startReadingTimer(){
-  if(readingState.timerHandle) clearInterval(readingState.timerHandle);
-  let last=Date.now();
-  readingState.timerHandle=setInterval(()=>{ if(readingState.paused){ last=Date.now(); return; } const now=Date.now(); readingState.elapsed+=now-last; last=now; updateFloat(); updatePanel(); },1000);
-}
-function pauseReadingSession(){
-  readingState.paused=!readingState.paused;
-  const btn=$('rf-pause'); if(btn){ btn.textContent=readingState.paused?'▶':'⏸'; btn.setAttribute('aria-label',readingState.paused?'Retomar':'Pausar'); }
-  showToast(readingState.paused?'Sessão em pausa':'Sessão retomada');
-}
-async function stopReadingSession(save){
-  clearInterval(readingState.timerHandle);
-  if(save&&readingState.bookId){
-    const b=byId(readingState.bookId);
-    const sessions=parseTags(b&&b.readingSessions||'[]').filter(Boolean);
-    sessions.push({ date:new Date().toISOString(), duration:readingState.elapsed, pagesStart:readingState.pagesStart, pagesEnd:readingState.pagesCurrent });
-    const upd={ pagesRead:readingState.pagesCurrent, pagesTotal:readingState.pagesTotal||(b&&b.pagesTotal)||0, readingSessions:JSON.stringify(sessions) };
-    if(readingState.pagesTotal&&readingState.pagesCurrent>=readingState.pagesTotal){ upd.status='lido'; showToast('Livro terminado. Fica marcado como lido.'); }
-    await DB.updateBook(readingState.bookId,upd); unsavedChanges=true; afterSave(); viewStale=true;
-  }
-  Object.assign(readingState,{active:false,paused:false,bookId:null,elapsed:0});
-  $('reading-float').classList.remove('visible'); localStorage.removeItem('readingState');
-  if($('book-modal').classList.contains('open')) closeModal(); else if(viewStale){ viewStale=false; rerender(); }
-  rerender();
-}
-function updateFloat(){
-  const el=$('reading-float'); if(!el||!readingState.active) return;
-  const tEl=$('rf-timer'); if(tEl) tEl.textContent=fmtTime(readingState.elapsed);
-  const titleEl=$('rf-title'); if(titleEl) titleEl.textContent=readingState.bookTitle;
-  const cov=$('rf-cover');
-  if(cov&&!cov.dataset.set){ cov.className='reading-float-cover c-'+readingState.color; cov.innerHTML=readingState.bookCover?`<img src="${escAttr(safeUrl(readingState.bookCover))}" alt="" style="width:100%;height:100%;object-fit:cover">`:escHtml((readingState.bookTitle||'?')[0]); cov.dataset.set='1'; }
-  const p=readingState.pagesTotal?Math.round(readingState.pagesCurrent/readingState.pagesTotal*100):0;
-  const fill=$('rf-progress-fill'); if(fill) fill.style.width=p+'%';
-  const pg=$('rf-pg-current'); if(pg) pg.textContent='pág. '+readingState.pagesCurrent;
-  const pp=$('rf-pg-pct'); if(pp) pp.textContent=p+'%';
-}
-function openReadingPanel(){
-  openPanel(`
-    <div class="edit-head">Sessão de leitura</div>
-    <p class="lend-book">${escHtml(readingState.bookTitle)}</p>
-    <div class="session-stats">
-      <div class="session-stat"><div class="session-stat-num" id="rs-time">00:00</div><div class="session-stat-label">Tempo</div></div>
-      <div class="session-stat"><div class="session-stat-num" id="rs-pages">0</div><div class="session-stat-label">Páginas</div></div>
-      <div class="session-stat"><div class="session-stat-num" id="rs-pace">—</div><div class="session-stat-label">Pág/hora</div></div>
-    </div>
-    <label class="scan-label">Página onde estou agora</label>
-    <div class="pages-input-wrap">
-      <button class="pages-btn" data-action="updateReadingPages" data-arg="-1" aria-label="Diminuir">−</button>
-      <div><div class="pages-display" id="pages-display">${readingState.pagesCurrent}</div><div class="pages-total">de ${readingState.pagesTotal||'—'} páginas</div></div>
-      <button class="pages-btn" data-action="updateReadingPages" data-arg="1" aria-label="Aumentar">+</button>
-    </div>
-    <div class="edit-actions" style="margin-top:14px">
-      <button type="button" class="btn-edit" data-action="saveReadingProgress">Guardar progresso</button>
-      <button type="button" class="btn-delete" data-action="stopReadingSession">Terminar sessão</button>
-    </div>`);
-  updatePanel();
-}
-function updatePanel(){
-  if(!$('book-modal').classList.contains('open')||!$('rs-time')) return;
-  $('rs-time').textContent=fmtTime(readingState.elapsed);
-  const read=Math.max(0,readingState.pagesCurrent-readingState.pagesStart);
-  $('rs-pages').textContent=read;
-  const hours=readingState.elapsed/3600000;
-  $('rs-pace').textContent=hours>0.01?Math.round(read/hours):'—';
-}
-function updateReadingPages(d){
-  readingState.pagesCurrent=Math.max(0,Math.min(readingState.pagesTotal||9999,readingState.pagesCurrent+d));
-  const el=$('pages-display'); if(el) el.textContent=readingState.pagesCurrent;
-  updateFloat(); updatePanel();
-}
-async function saveReadingProgress(){
-  if(!readingState.bookId) return;
-  await DB.updateBook(readingState.bookId,{pagesRead:readingState.pagesCurrent,pagesTotal:readingState.pagesTotal});
-  unsavedChanges=true; afterSave(); viewStale=true; closeModal(); showToast('Progresso guardado');
-}
-function restoreReadingSession(){
-  const saved=localStorage.getItem('readingState'); if(!saved) return;
-  try{ const s=JSON.parse(saved); if(s.bookId){ Object.assign(readingState,s,{active:true,paused:true,elapsed:0}); updateFloat(); $('reading-float').classList.add('visible'); } }catch{}
-}
+// SESSÃO DE LEITURA (cronómetro flutuante e painel de progresso): está em views/sessao.js.
 
 // ── Painel no modal (usado pela sessão de leitura e pela importação) ──────
 function openPanel(html){
@@ -1385,7 +1209,7 @@ function setAmbiente(id){
   const root=document.documentElement;
   root.setAttribute('data-ambiente',id);
   if(id==='noturna') root.setAttribute('data-theme','dark'); else root.removeAttribute('data-theme');
-  try{ localStorage.setItem('ambiente',id); localStorage.removeItem('theme'); }catch{}
+  if(guardarLocal('ambiente',id)) localStorage.removeItem('theme');
   renderAmbienteGrid();
 }
 function renderAmbienteGrid(){
@@ -1395,8 +1219,7 @@ function renderAmbienteGrid(){
     <span class="sw" style="background:${a.wall};border-bottom:5px solid ${a.wood}" aria-hidden="true"><i style="height:20px;background:#7a3b2e"></i><i style="height:26px;background:#2f4f5e"></i><i style="height:18px;background:#9c6a22"></i><i style="height:24px;background:#3d5c40"></i></span>${a.nome}</button>`).join('');
 }
 function initAmbiente(){
-  let id='';
-  try{ id=localStorage.getItem('ambiente')||(localStorage.getItem('theme')==='dark'?'noturna':''); }catch{}
+  let id=lerLocal('ambiente')||(lerLocal('theme')==='dark'?'noturna':'');
   if(!id) id=(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)?'noturna':'outono';
   setAmbiente(id);
 }
@@ -1495,7 +1318,7 @@ async function handleOAuthCallback(){
       body:JSON.stringify({provider:'google',code,codeVerifier:verifier,redirectUrl})});
     if(!r.ok){
       let msg='HTTP '+r.status;
-      try{ const j=await r.json(); if(j&&j.message) msg=j.message; }catch(_){}
+      try{ const j=await r.json(); if(j&&j.message) msg=j.message; }catch(e){ registarFalha('login: resposta sem mensagem',e); }
       history.replaceState({},'',location.pathname);
       if(r.status===403){ showLoginNotice(msg); return false; }
       throw new Error(msg);
@@ -1513,10 +1336,10 @@ let lastSessionRefresh=0, sessionEndReason='';
 async function refreshSession(){
   if(!AUTH.token) return false;
   try{
-    const r=await fetch(`${PB_URL}/api/collections/users/auth-refresh`,{method:'POST',headers:AUTH.authHeader()});
+    const r=await fetch(`${PB_URL}/api/collections/users/auth-refresh`,{method:'POST',headers:AUTH.authHeader(),signal:AbortSignal.timeout(8000)});
     if(r.status===401||r.status===403||r.status===404){
       // 403 = o servidor recusou (ex.: conta suspensa) → mostra a mensagem dele
-      if(r.status===403){ try{ const d=await r.json(); sessionEndReason=d&&d.message||''; }catch(_){} }
+      if(r.status===403){ try{ const d=await r.json(); sessionEndReason=d&&d.message||''; }catch(e){ registarFalha('sessão: resposta sem mensagem',e); } }
       AUTH.clear(); return false;
     }
     if(r.ok){
@@ -1548,9 +1371,9 @@ async function logout(){
   // Alterações feitas sem rede ainda por enviar: ficam guardadas para esta
   // conta (e são enviadas quando voltares a entrar com ela); a cópia de
   // leitura é apagada para não ficar neste computador.
-  const n=pendingCount();
+  const n=porEnviar();
   if(n&&!await askConfirm(`Tens ${n===1?'1 alteração feita sem rede':n+' alterações feitas sem rede'} por enviar. Ficam guardadas neste computador e são enviadas quando voltares a entrar com esta conta. Terminar a sessão?`,{ok:'Terminar sessão'})) return;
-  clearOfflineCache();
+  clearOfflineCache(); await apagarCapas();
   AUTH.clear();
   if(AUTH_REQUIRED){ location.reload(); return; }
   showLoginScreen();
@@ -2379,6 +2202,7 @@ function seedDemoData(){
   localStorage.setItem('libs',  JSON.stringify(DEMO_SEED.libs));
   localStorage.setItem('wish',  JSON.stringify(DEMO_SEED.wish));
   localStorage.setItem('loans', JSON.stringify(DEMO_SEED.loans));
+  localStorage.setItem('sessions', '[]');
 }
 
 // ── Entrar na app (depois de autenticado / offline) ────────────────────────
@@ -2407,9 +2231,8 @@ async function fetchPublicShare(token){
 }
 function publicShareHtml(books,libs){
   const libName=id=>{ const l=libs.find(x=>x.id===id); return l?((l.icon?l.icon+' ':'')+l.name):''; };
-  const statusLabel={lido:'Lido','a-ler':'A ler'};
   const cards=books.map(b=>{
-    const st=statusLabel[b.status]||'Por ler';
+    const st=estadoDoStatus(b.status).nome;
     const lib=libName(b.library);
     const cover=b.cover?`<img src="${escAttr(safeUrl(b.cover))}" alt="" loading="lazy">`:`<div class="pub-cover-fallback">${escHtml((b.title||'?').charAt(0))}</div>`;
     return `<div class="pub-card">
@@ -2454,12 +2277,15 @@ if(window.matchMedia) window.matchMedia('(min-width:900px)').addEventListener('c
   placeNav();
 
   // PWA: regista o service worker (necessário para "Adicionar ao ecrã principal")
-  if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
+  if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(e=>registarFalha('service worker',e)); }
 
   // tema persistido
   initAmbiente();
 
-  await checkPB();
+  const ligado=await checkPB();
+  // Sem ligação, quem já entrou neste aparelho abre a app com a cópia guardada; a sessão
+  // confirma-se quando a rede voltar (tentarLigar, em views/sem-rede.js).
+  if(!ligado&&AUTH_REQUIRED&&AUTH.isValid&&localStorage.getItem(offKey('cache_books'))!==null) usePocketBase=true;
   verificarBiblioReads();   // não bloqueia
 
   // listeners estáticos
@@ -2485,7 +2311,7 @@ if(window.matchMedia) window.matchMedia('(min-width:900px)').addEventListener('c
   if(AUTH_REQUIRED&&usePocketBase){
     if(location.search.includes('code=')){ const ok=await handleOAuthCallback(); if(ok){ lastSessionRefresh=Date.now(); await enterApp(); startSessionKeeper(); return; } }
     if(AUTH.isValid){
-      if(await refreshSession()){ await enterApp(); startSessionKeeper(); return; }
+      if(!ligado||await refreshSession()){ await enterApp(); startSessionKeeper(); tentarLigar(); return; }
       sessionExpired(); return;
     }
     showLoginScreen();   // espera pelo botão Google
